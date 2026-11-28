@@ -1,0 +1,9 @@
+services:
+  counter:
+    build: .
+    ports:
+      - "3000:3000"
+    volumes:
+      - counter-data:/app/data
+volumes:
+  counter-data:
