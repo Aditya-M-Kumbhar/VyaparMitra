@@ -1,5 +1,10 @@
+import { localize, translate } from "./workspace-language.js";
 let role,
   lang,
+  accountMode = false,
+  activeRequest,
+  stopCloud,
+  cloudGeneration = 0,
   state,
   token,
   page,
@@ -73,21 +78,23 @@ const navs = () =>
 function say(s) {
   lastSpeech = s;
   if (!window.speechSynthesis) return;
-  const u = new SpeechSynthesisUtterance(s);
+  const u = new SpeechSynthesisUtterance(translate(s, lang));
   u.lang = { en: "en-IN", hi: "hi-IN", mr: "mr-IN" }[lang] || "en-IN";
   speechSynthesis.cancel();
   speechSynthesis.speak(u);
 }
 function note(s) {
   const n = $(".ws .notice");
-  if (n) n.textContent = s;
+  if (n) n.textContent = translate(s, lang);
 }
 async function api(path, body) {
+  if (accountMode && path === "state" && activeRequest)
+    path += "?requestId=" + encodeURIComponent(activeRequest);
   const r = await fetch("/api/" + path, {
     method: body ? "POST" : "GET",
     headers: {
       "Content-Type": "application/json",
-      Authorization: "Bearer " + (token || ""),
+      ...(token ? { Authorization: "Bearer " + token } : {}),
       "X-Role": role,
     },
     body: body ? JSON.stringify(body) : undefined,
@@ -99,19 +106,33 @@ async function api(path, body) {
 async function act(type, data = {}) {
   state = await api("action", {
     type,
+    ...(accountMode && state.request?.id
+      ? { requestId: state.request.id }
+      : {}),
     ...data,
     version: state.version,
     actionId: crypto.randomUUID?.() || String(Math.random()).slice(2),
   });
 }
-export async function openWorkspace(nextRole = "retailer", language = "en") {
+export async function openWorkspace(
+  nextRole = "retailer",
+  language = "en",
+  preferredPage,
+  options = {},
+) {
+  endCloud();
   rec?.abort();
   window.speechSynthesis?.cancel();
   signal?.abort();
   signal = new AbortController();
-  role = nextRole;
-  lang = language;
+  accountMode = options.account === true;
+  activeRequest = null;
+  role = nextRole === "supplier" ? "supplier" : "retailer";
+  lang = ["en", "hi", "mr"].includes(language) ? language : "en";
+  document.documentElement.lang = lang;
   page = role === "supplier" ? "offers" : "draft";
+  if (preferredPage === "guide" || Object.hasOwn(navs(), preferredPage))
+    page = preferredPage;
   undo = [];
   practice = 0;
   if (!document.querySelector('link[href="/workspace.css"]')) {
@@ -123,10 +144,14 @@ export async function openWorkspace(nextRole = "retailer", language = "en") {
   const a = $("#app");
   a.innerHTML =
     '<section class="ws"><main><h1>Opening your counter…</h1></main></section>';
+  localize(a, lang);
   try {
     const invite = new URLSearchParams(location.hash.slice(1)).get("pair");
     token = localStorage.getItem("vs-workspace");
-    if (invite) {
+    if (accountMode) {
+      token = null;
+      state = await api("state");
+    } else if (invite) {
       const joined = await api("join", { invite });
       token = joined.token;
       state = joined.state;
@@ -139,10 +164,18 @@ export async function openWorkspace(nextRole = "retailer", language = "en") {
       token = d.token;
       state = role === "supplier" ? await api("state") : d.state;
     }
-    localStorage.setItem("vs-workspace", token);
+    if (!accountMode) localStorage.setItem("vs-workspace", token);
     a.addEventListener(
       "change",
       (e) => {
+        if (e.target.id === "active-request") {
+          guard(async () => {
+            activeRequest = e.target.value;
+            state = await api("state");
+            draw();
+          });
+          return;
+        }
         if (e.target.id === "step") {
           practice = Number(e.target.value);
           draw();
@@ -160,7 +193,10 @@ export async function openWorkspace(nextRole = "retailer", language = "en") {
       '<section class="ws"><main><h1>Counter unavailable</h1><p>' +
       esc(e.message) +
       '</p><button id="retry-work">Retry</button> <button id="fresh-work">Create fresh demo</button></main></section>';
-    $("#retry-work").onclick = () => openWorkspace(role, lang);
+    if (accountMode) $("#fresh-work").hidden = true;
+    localize(a, lang);
+    $("#retry-work").onclick = () =>
+      openWorkspace(role, lang, preferredPage, options);
     $("#fresh-work").onclick = () => {
       localStorage.removeItem("vs-workspace");
       history.replaceState(null, "", location.pathname);
@@ -169,7 +205,7 @@ export async function openWorkspace(nextRole = "retailer", language = "en") {
   }
 }
 async function refresh() {
-  if (busy || document.querySelector(".ws dialog[open]")) return;
+  if (stopCloud || busy || document.querySelector(".ws dialog[open]")) return;
   try {
     const s = await api("state");
     if (s.version !== state.version) {
@@ -185,10 +221,22 @@ function draw(message = "") {
     labels = navs();
   $("#app").innerHTML =
     '<div class="ws"><header><div class="row"><span class="wordmark">VyaparSathi</span><span class="stamp">Demo counter</span></div><div class="row"><b>' +
-    (first ? "Retailer · Shop owner" : "Supplier · Sahyadri Wholesale") +
+    (state.demo === false
+      ? esc(state.account?.name) +
+        " · " +
+        (first
+          ? local("Retailer", "दुकानदार", "दुकानदार")
+          : local("Supplier", "सप्लायर", "पुरवठादार"))
+      : first
+        ? "Retailer · Shop owner"
+        : "Supplier · Sahyadri Wholesale") +
     "</b>" +
-    btn("Switch role", "switch") +
+    (state.demo !== false ? btn("Switch role", "switch") : "") +
+    btn("Personalize / replay tour", "personalize") +
     btn("Home", "home") +
+    (accountMode
+      ? btn(local("Sign out", "लॉग आउट", "बाहेर पडा"), "logout")
+      : "") +
     '</div></header><nav aria-label="Workspace">' +
     Object.entries(labels)
       .map(
@@ -203,7 +251,7 @@ function draw(message = "") {
       )
       .join("") +
     btn("Guide", "guide") +
-    btn("Share demo", "share") +
+    (state.demo !== false && first ? btn("Share demo", "share") : "") +
     '</nav><main><div class="over">' +
     (first ? "Retailer’s ledger" : "Wholesale desk") +
     "</div><h1>" +
@@ -226,7 +274,48 @@ function draw(message = "") {
       : "Ask to open requests or read the list") +
     '">' +
     btn("Microphone", "mic") +
+    (accountMode
+      ? btn(
+          local(
+            "Cloud dictation (Groq)",
+            "क्लाउड डिक्टेशन (Groq)",
+            "क्लाउड लेखन (Groq)",
+          ),
+          "cloud",
+        )
+      : "") +
     '<button class="primary">Use text</button></div><small id="voice-status" aria-live="polite">Voice starts only when you tap Microphone.</small></form><dialog></dialog></div>';
+  if (accountMode) {
+    const privacy = document.createElement("small");
+    privacy.textContent = local(
+      "Cloud dictation sends your recording to Groq. Tap it again to finish and review the text.",
+      "क्लाउड डिक्टेशन आपकी रिकॉर्डिंग Groq को भेजता है। समाप्त करने और पाठ जाँचने के लिए दोबारा दबाएं।",
+      "क्लाउड लेखन तुमचे रेकॉर्डिंग Groq कडे पाठवते. थांबवण्यासाठी आणि मजकूर तपासण्यासाठी पुन्हा दाबा.",
+    );
+    $("#voice-status").after(privacy);
+  }
+  if (state.demo === false) {
+    const stamp = $(".ws header .stamp");
+    if (stamp)
+      stamp.textContent = local("Shop account", "दुकान खाता", "दुकान खाते");
+    if (page === "offers" && state.requests?.length > 1) {
+      const label = document.createElement("label");
+      label.textContent = local("Choose a request", "माँग चुनें", "मागणी निवडा");
+      const select = document.createElement("select");
+      select.id = "active-request";
+      for (const r of state.requests) {
+        const option = new Option(
+          (r.retailer ? r.retailer + " · " : "") + r.id,
+          r.id,
+        );
+        option.selected = r.id === state.request?.id;
+        select.add(option);
+      }
+      label.append(select);
+      $(".ws main h1").after(label);
+    }
+  }
+  localize($("#app"), lang);
 }
 function draft() {
   return (
@@ -265,7 +354,9 @@ function memory() {
       .map(
         ([k, v]) =>
           '<div class="entry split"><div><b>' +
+          '<span translate="no">' +
           esc(k) +
+          "</span>" +
           "</b><small>" +
           name(v) +
           "</small></div>" +
@@ -289,6 +380,16 @@ function rank(b) {
 }
 function offers() {
   const r = state.request;
+  if (!r && accountMode && role === "supplier")
+    return (
+      '<section class="sheet compact"><h2>' +
+      local(
+        "No requests in your area",
+        "आपके क्षेत्र में कोई माँग नहीं है",
+        "तुमच्या भागात मागण्या नाहीत",
+      ) +
+      "</h2></section>"
+    );
   if (!r)
     return (
       '<section class="sheet compact"><h2>No published requests</h2><p>' +
@@ -369,6 +470,7 @@ function offers() {
       )
       .join("") || "<p>Waiting for the first quote.</p>") +
     (ret &&
+    state.demo !== false &&
     open &&
     r.lines.length === 1 &&
     r.lines[0].qty === 3 &&
@@ -386,7 +488,11 @@ function orders() {
         (o) =>
           '<article class="entry"><div class="split"><h3>' +
           esc(o.id) +
-          '</h3><span class="stamp">Demo order</span></div><b>' +
+          '</h3><span class="stamp">' +
+          (state.demo === false
+            ? local("Order", "ऑर्डर", "ऑर्डर")
+            : "Demo order") +
+          "</span></div><b>" +
           esc(o.supplier) +
           " · " +
           cash(o.totalPaise) +
@@ -477,6 +583,7 @@ function modal(title, html, task) {
     (task ? '<button class="primary">' + esc(task.label) + "</button>" : "") +
     btn("Close", "close") +
     "</div></form>";
+  localize(d, lang);
   pending = task;
   d.onclose = () => {
     if (!d.open) pending = null;
@@ -494,7 +601,9 @@ function teach(n, p) {
   modal(
     "Confirm shop nickname",
     "<p>When you say <b>" +
+      '<span translate="no">' +
       esc(n) +
+      "</span>" +
       "</b>, use " +
       name(p) +
       ".</p>" +
@@ -510,7 +619,65 @@ function teach(n, p) {
     },
   );
 }
+function endCloud() {
+  cloudGeneration++;
+  const stop = stopCloud;
+  stopCloud = null;
+  stop?.(true);
+}
 async function handle(a, v) {
+  if (a === "cloud" && accountMode) {
+    if (stopCloud) {
+      const stop = stopCloud;
+      stopCloud = null;
+      stop();
+      return;
+    }
+    const session = ++cloudGeneration;
+    rec?.abort();
+    const { cloudMicrophone } = await import("./cloud-mic.js");
+    stopCloud = await cloudMicrophone(
+      lang,
+      (text) => {
+        if (session !== cloudGeneration) return;
+        stopCloud = null;
+        const input = $("#command");
+        if (input) {
+          input.value = text;
+          input.focus();
+        }
+      },
+      (message) => {
+        if (session === cloudGeneration && $("#voice-status"))
+          $("#voice-status").textContent = translate(message, lang);
+      },
+    );
+    return;
+  }
+  if (
+    [
+      "nav",
+      "draft",
+      "start",
+      "guide",
+      "switch",
+      "home",
+      "personalize",
+      "logout",
+      "mic",
+    ].includes(a)
+  )
+    endCloud();
+
+  if (a === "logout") {
+    await api("logout", {});
+    location.replace("/");
+    return;
+  }
+  if (a === "personalize") {
+    location.assign("/?setup=1");
+    return;
+  }
   if (a === "home") {
     location.assign(location.pathname);
     return;
@@ -587,9 +754,19 @@ async function handle(a, v) {
   if (a === "read") {
     say(
       state.request.lines
-        .map((l) => product(l.productId).name + " " + l.qty + " cartons")
+        .map(
+          (l) =>
+            product(l.productId).name +
+            " " +
+            l.qty +
+            local(" cartons", " कार्टन", " कार्टन"),
+        )
         .join(", ") +
-        ". Delivery by " +
+        local(
+          ". Delivery by ",
+          "। डिलीवरी की समय सीमा ",
+          ". पोहोचण्याची अंतिम वेळ ",
+        ) +
         state.request.deadline,
     );
     return;
@@ -631,14 +808,26 @@ async function handle(a, v) {
     modal(
       "Review request",
       lines(state.draft) +
-        '<p>Service area · local demo market</p><label for="cut">Tomorrow’s delivery cut-off (IST)</label><input id="cut" type="time" required value="09:00">',
+        "<p>" +
+        (state.demo === false
+          ? esc(state.account?.zone)
+          : "Service area · local demo market") +
+        '</p><label for="cut">Tomorrow’s delivery cut-off (IST)</label><input id="cut" type="time" required value="09:00">',
       {
         label: "Ask suppliers for prices",
         run: async () => {
           await act("request", { deadline: $("#cut").value });
           undo = [];
           page = "offers";
-          draw("Your request is open to demo suppliers.");
+          draw(
+            state.demo === false
+              ? local(
+                  "Your request is open to suppliers.",
+                  "आपकी माँग सप्लायरों को भेजी गई है।",
+                  "तुमची मागणी पुरवठादारांसाठी खुली आहे.",
+                )
+              : "Your request is open to demo suppliers.",
+          );
         },
       },
     );
@@ -668,7 +857,9 @@ async function handle(a, v) {
   if (a === "accept") {
     const b = state.bids.find((x) => x.id === v);
     modal(
-      "Confirm demo order",
+      state.demo === false
+        ? local("Confirm order", "ऑर्डर पक्की करें", "ऑर्डर निश्चित करा")
+        : "Confirm demo order",
       "<p><strong>" +
         esc(b.supplier) +
         "</strong> · revision " +
@@ -686,11 +877,18 @@ async function handle(a, v) {
         esc(b.arrival) +
         " IST</p>",
       {
-        label: "Accept this demo offer",
+        label:
+          state.demo === false
+            ? local("Accept this offer", "यह भाव स्वीकारें", "हे दरपत्रक स्वीकारा")
+            : "Accept this demo offer",
         run: async () => {
           await act("accept", { bidId: b.id, revision: b.revision });
           page = "orders";
-          draw("Demo order confirmed.");
+          draw(
+            state.demo === false
+              ? local("Order confirmed.", "ऑर्डर पक्की हुई।", "ऑर्डर निश्चित झाली.")
+              : "Demo order confirmed.",
+          );
         },
       },
     );
@@ -742,7 +940,10 @@ async function handle(a, v) {
               esc(data.arrival) +
               " IST</p>",
             {
-              label: "Publish demo quote",
+              label:
+                state.demo === false
+                  ? local("Publish quote", "भाव भेजें", "दरपत्रक पाठवा")
+                  : "Publish demo quote",
               run: async () => {
                 await act("bid", data);
                 draw("Your quote has been published.");
@@ -811,6 +1012,8 @@ const numberWords = {
   two: 2,
   do: 2,
   दो: 2,
+  दोन: 2,
+  पाच: 5,
   three: 3,
   teen: 3,
   तीन: 3,
@@ -828,19 +1031,29 @@ const numberWords = {
   ten: 10,
 };
 async function command(raw) {
-  const t = raw.trim().toLowerCase();
+  const t = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[०-९]/g, (c) => String(c.charCodeAt(0) - 2406));
   if (!t) return note("Enter a command or choose a catalogue pack.");
   if (/^(pause|stop listening|stop)$/.test(t)) {
     rec?.abort();
     window.speechSynthesis?.cancel();
     return note("Paused. Your saved list is ready.");
   }
-  if (/help|show me again|dikhao/.test(t)) return handle("guide");
+  if (/help|show me again|dikhao|मदद|मदत|दिखाओ|दाखवा/.test(t))
+    return handle("guide");
   if (/repeat|read back|what did you understand/.test(t)) {
     say(
       lastSpeech ||
         state.draft
-          .map((l) => product(l.productId).name + " " + l.qty + " cartons")
+          .map(
+            (l) =>
+              product(l.productId).name +
+              " " +
+              l.qty +
+              local(" cartons", " कार्टन", " कार्टन"),
+          )
           .join(", ") ||
         "Your draft is empty.",
     );
@@ -902,7 +1115,7 @@ async function command(raw) {
     .replace(/,?\s*(?:ten|10) rupee pack,?/g, " ")
     .replace(/(good day|maggi),\s*(?=four|three|two|[0-9])/g, "$1 ");
   for (const part of cleaned
-    .split(/,|\band\b|\baur\b/)
+    .split(/,|\band\b|\baur\b| और | आणि /)
     .map((s) => s.trim())
     .filter(Boolean)) {
     if (/\b(nahi|nahin|nako|skip|exclude|without|no)\b|नहीं|नको/.test(part)) {
@@ -913,6 +1126,17 @@ async function command(raw) {
       ...Object.entries(state.memory),
       ["good day", "good-day"],
       ["goodday", "good-day"],
+      ["गुड डे", "good-day"],
+      ["गुडडे", "good-day"],
+      ["पारले", "parle-g"],
+      ["चाय", "tata-tea"],
+      ["चहा", "tata-tea"],
+      ["नमक", "tata-salt"],
+      ["मीठ", "tata-salt"],
+      ["मैगी", "maggi"],
+      ["मॅगी", "maggi"],
+      ["आटा", "aashirvaad"],
+      ["पीठ", "aashirvaad"],
       ["parle", "parle-g"],
       ["chai", "tata-tea"],
       ["tea", "tata-tea"],
@@ -923,7 +1147,8 @@ async function command(raw) {
     const hit = keys
       .filter(([w]) => part.includes(w))
       .sort((a, b) => b[0].length - a[0].length)[0];
-    const correction = /actually|make that|make it|kar$/.test(part);
+    const correction =
+      /actually|make that|make it|kar$|असल में|खरं तर|करा|करो/.test(part);
     const id =
       hit?.[1] ||
       (correction
@@ -981,7 +1206,10 @@ function listen() {
   rec.interimResults = true;
   const status = (s) => {
     const v = $("#voice-status");
-    if (v) v.textContent = s;
+    if (v) {
+      v.textContent = translate(s, lang);
+      v.dataset.listening = s.startsWith("Listening") ? "yes" : "no";
+    }
   };
   rec.onstart = () => status("Listening… Tap Microphone to stop.");
   rec.onresult = (e) => {
@@ -996,7 +1224,7 @@ function listen() {
   rec.onend = () => {
     rec = null;
     const v = $("#voice-status");
-    if (v?.textContent.startsWith("Listening")) status("Listening stopped.");
+    if (v?.dataset.listening === "yes") status("Listening stopped.");
   };
   try {
     rec.start();

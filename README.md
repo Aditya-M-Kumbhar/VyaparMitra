@@ -1,37 +1,34 @@
 # VyaparSathi
 
-A voice-first purchasing counter for independent kirana shops and their suppliers. The illustrated storefront opens into a private demo with a shared order book and supplier desk. All orders and sample prices belong to the demo.
+VyaparSathi is a buying counter for kirana retailers and their suppliers. Its English, Hindi and Marathi setup asks for a role and first task, then walks the user through a practice order. The counter remembers these device preferences. The **Try the demo** button at the top right opens an isolated practice workspace. **Open my counter** enters the account flow.
 
-## Run locally
+## Run
 
-Use Node.js 24. No API keys or package downloads are required to run the app.
+Use Node 24. Run `npm start`, then visit http://localhost:3000. Run `npm test` for the backend integration tests. Alternatively, run `docker compose up --build`. Compose persists SQLite in a named volume. The checked-in environment example contains configuration names only.
 
-```sh
-npm start
-```
+## Use two real accounts
 
-Open http://localhost:3000. Run `npm test` for the transaction integration test. Alternatively run `docker compose up --build` and open the same address. Compose mounts a named volume for the shop database.
+Register a retailer and a supplier in the same Pune service zone in separate browser profiles. Add a catalogue pack as the retailer, review the list and publish the request. Open the supplier account, select the request, and quote a quantity, delivered price and arrival time. Return to the retailer, refresh the offers, review the bid and accept it. Each party can open its copy of the agreed order. Real accounts have fixed roles and see actual submissions. Seeded supplier offers are available through the demo.
 
-## Try the counter
+The product tour runs locally without changing commercial records. Each slide supports reading aloud where the browser provides a voice. The AI guide answers product questions. Signed-in users can opt into cloud dictation and edit the result before submitting. Audio is sent to Groq when the cloud microphone is used. The server forwards the recording in memory. The browser microphone option uses the browser's own speech provider.
 
-1. Choose **Retailer**. Add Britannia Good Day, ₹10 pack, four cartons. Correct the quantity to three. Save a shop nickname under **Shop vocabulary**.
-2. Review and publish the request with a 09:00 cut-off. Switch to the supplier desk and prepare a quote. Check the quantities, delivered price and arrival before publishing.
-3. Return as the retailer. To explore comparison, load the labelled example offers on a fresh three-carton request. Compare on-time, late and partial coverage, then change the delivery cut-off.
-4. Review the winning offer and explicitly confirm the demo order. The winning supplier can see the matching order. Pair a second browser through the retailer sharing action to reuse the shop vocabulary.
+## Optional provider configuration
 
-Watch the [30-second silent walkthrough](docs/demo.webm) for the complete transaction using typed input. The illustration was created for this project. The [pitch deck](docs/pitch.pdf) describes the proposed Pune pilot and its measurement plan.
+Set secrets in the ignored local `.env` or the deployment's secret manager and restart the server. The Docker image and Git repository exclude local secrets.
 
-## Implementation and verification
+| Variable | Use |
+| --- | --- |
+| GROQ_API_KEY | Powers product Q&A with openai/gpt-oss-20b and signed-in cloud dictation with whisper-large-v3-turbo. The built-in walkthrough, typed orders and browser speech work without it. |
+| RESEND_API_KEY | Transactional email for verification and password recovery. |
+| MAIL_FROM | Sending address on a domain verified in Resend. |
+| PORT, HOST, DATA_DIR | HTTP listener and SQLite directory. |
 
-Node serves the frontend and API from one origin. The backend stores the order book, vocabulary and receipts in SQLite. Workspace credentials are random bearer tokens stored hashed on the server. Invitations expire after five minutes and can be redeemed once. A paired device has retailer access. Demo owners can switch personas.
+Free accounts have provider-specific limits. Check [Groq limits](https://console.groq.com/docs/rate-limits) and [Resend pricing](https://resend.com/pricing) before a pilot.
 
-Browser speech recognition and synthesis depend on device, browser, language and network support. The browser may send speech to its recognition provider. Typed commands and catalogue forms provide an alternative. The catalogue and command interpreter are deterministic. The welcome screen supports English, Hindi and Marathi. Some workspace controls and confirmations are in English.
+## Deployment and verification
 
-The integration test covers workspace isolation, cross-device access, role restrictions, revised quotes, duplicate acceptance and persistence after restart. Desktop Edge was used at 390px and 1440px viewport widths. Physical-device installation, microphone transcription and hosted operation still need testing. The offline cache supports the welcome screen; commercial actions require a connection.
+Serve the Node application behind HTTPS, mount a persistent directory for DATA_DIR and configure database backups. The free example in render.yaml uses ephemeral storage and is suitable for temporary previews. Registering real customers on ephemeral storage risks losing accounts and orders. The implementation assumes a single writable SQLite instance. The catalogue currently contains six packs, and supplier matching covers three Pune zones.
 
-## Hosting
+API tests cover separate accounts and roles, service-zone matching, private competing bids, revisions, acceptance, sandbox isolation, device pairing and persistence after restart. Browser checks exercised Marathi onboarding at 390px and 1280px, English account signup with a personalized first page, and Hindi and Marathi buying workflows. Paid or external provider calls, real microphone audio, physical-device installation and a public HTTPS deployment require separate verification.
 
-The runtime accepts PORT, HOST and DATA_DIR as environment variables. The Compose image binds to all interfaces and keeps SQLite under /app/data. For multi-device use, serve the application over HTTPS on one shared hostname.
-
-The included Render Blueprint describes an ephemeral demonstration. Connect this repository to Render as a Blueprint, inspect the plan and deploy it, then open /health and repeat the first order. The free configuration uses temporary storage. For a pilot, provision a persistent volume, set DATA_DIR to its mount point and configure backups. Temporary instances can lose shops and orders on redeploy. No live supplier integrations or payment services are connected.
-
+The [original demonstration](docs/demo.webm) records an earlier version of the sandbox. The current interactive tour is available directly from the storefront.

@@ -1,0 +1,67 @@
+export async function cloudMicrophone(lang, onText, onStatus) {
+  const messages = {
+    en: [
+      "Recording · tap again to finish",
+      "Transcribing…",
+      "Review the text before submitting.",
+      "Cloud dictation is unavailable. You can type instead.",
+    ],
+    hi: [
+      "रिकॉर्डिंग · पूरा करने के लिए फिर दबाएँ",
+      "लिख रहे हैं…",
+      "भेजने से पहले जाँचें।",
+      "क्लाउड डिक्टेशन उपलब्ध नहीं है। लिखकर भेजें।",
+    ],
+    mr: [
+      "रेकॉर्डिंग · थांबवण्यासाठी पुन्हा दाबा",
+      "लिहीत आहे…",
+      "पाठवण्याआधी मजकूर तपासा.",
+      "क्लाउड डिक्टेशन उपलब्ध नाही. मजकूर लिहा.",
+    ],
+  }[lang];
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
+    throw Error(messages[3]);
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const chunks = [];
+  let recorder,
+    timer,
+    cancelled = false;
+  const release = () => stream.getTracks().forEach((t) => t.stop());
+  try {
+    recorder = new MediaRecorder(stream);
+    recorder.ondataavailable = (e) => chunks.push(e.data);
+    recorder.onstop = async () => {
+      clearTimeout(timer);
+      release();
+      if (cancelled) return;
+      onStatus(messages[1]);
+      try {
+        const r = await fetch("/api/transcribe", {
+          method: "POST",
+          headers: { "Content-Type": recorder.mimeType, "X-Language": lang },
+          body: new Blob(chunks, { type: recorder.mimeType }),
+        });
+        if (!r.ok) throw Error();
+        const { text } = await r.json();
+        if (!cancelled) {
+          onText(text);
+          onStatus(messages[2]);
+        }
+      } catch {
+        if (!cancelled) onStatus(messages[3]);
+      }
+    };
+    recorder.start();
+    onStatus(messages[0]);
+    timer = setTimeout(() => {
+      if (recorder.state === "recording") recorder.stop();
+    }, 20000);
+  } catch (e) {
+    release();
+    throw e;
+  }
+  return (cancel = false) => {
+    cancelled = cancel;
+    if (recorder.state === "recording") recorder.stop();
+  };
+}

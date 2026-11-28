@@ -1,3 +1,4 @@
+import { setupAccounts } from "./accounts.mjs";
 import http from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -40,23 +41,27 @@ function tokenFor(shop, scope) {
   db.prepare("INSERT INTO tokens VALUES(?,?,?)").run(hash(token), shop, scope);
   return token;
 }
-function view(s, role) {
+function view(s, role, supplierId = persona) {
   const result = { ...s, catalog };
   if (role === "supplier")
     return {
       ...result,
       memory: {},
       draft: [],
-      bidHistory: (s.bidHistory || []).filter((b) => b.supplier === persona),
-      bids: s.bids.filter((b) => b.supplier === persona),
-      orders: s.orders.filter((o) => o.supplier === persona),
+      bidHistory: (s.bidHistory || []).filter(
+        (b) => (b.supplierId || b.supplier) === supplierId,
+      ),
+      bids: s.bids.filter((b) => (b.supplierId || b.supplier) === supplierId),
+      orders: s.orders.filter(
+        (o) => (o.supplierId || o.supplier) === supplierId,
+      ),
     };
   return result;
 }
-function act(s, a, role) {
+function act(s, a, role, supplierId = persona, supplier = persona) {
   if (a.type === "bid")
-    check(role === "supplier", "Switch to the supplier demo.", 403);
-  else check(role === "retailer", "Switch to the retailer demo.", 403);
+    check(role === "supplier", "A supplier account is required to send a quote.", 403);
+  else check(role === "retailer", "A retailer account is required for this action.", 403);
   const validProduct = catalog.some((p) => p.id === a.productId);
   const open = s.request?.status === "open";
   switch (a.type) {
@@ -115,6 +120,7 @@ function act(s, a, role) {
       s.request.deadline = a.deadline;
       break;
     case "samples": {
+      check(s.demo, "Sample quotes belong to demo workspaces.", 403);
       check(open, "Open a request before loading sample quotes.");
       check(
         s.request.lines.length === 1 && s.request.lines[0].qty === 3,
@@ -166,10 +172,13 @@ function act(s, a, role) {
           Date.parse(a.validUntil) > Date.now(),
         "Check delivered total, arrival and expiry.",
       );
-      const prior = s.bids.find((b) => b.supplier === persona);
+      const prior = s.bids.find(
+        (b) => (b.supplierId || b.supplier) === supplierId,
+      );
       const bid = {
         id: prior?.id || shortId("BID"),
-        supplier: persona,
+        supplier,
+        supplierId,
         revision: (prior?.revision || 0) + 1,
         coverage: a.coverage,
         totalPaise: a.totalPaise,
@@ -199,7 +208,7 @@ function act(s, a, role) {
         id: shortId("ORD"),
         bidId: b.id,
         requestId: s.request.id,
-        demo: true,
+        demo: s.demo,
         acceptedAt: iso(),
         deliveryDate: s.request.deliveryDate,
         lines: s.request.lines.map((l) => ({
@@ -247,6 +256,7 @@ function atomic(fn) {
     throw e;
   }
 }
+const accounts = setupAccounts(db, atomic);
 const server = http.createServer(async (req, res) => {
   const json = (status, value) => {
     res.writeHead(status, {
@@ -310,7 +320,36 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     const post = req.method === "POST";
+    if (post && req.headers.origin) {
+      let host;
+      try {
+        host = new URL(req.headers.origin).host;
+      } catch {}
+      check(
+        host === req.headers.host,
+        "Cross-origin actions are unavailable.",
+        403,
+      );
+    }
+    if (post && url.pathname === "/api/guide") {
+      const { serveCounterGuide } = await import("./counter-guide.mjs");
+      return await serveCounterGuide(req, res);
+    }
+    if (post && url.pathname === "/api/transcribe") {
+      check(accounts.current(req), "Sign in before recording.", 401);
+      const { serveTranscription } = await import("./counter-guide.mjs");
+      return await serveTranscription(req, res);
+    }
     const a = post ? await body(req) : {};
+    const endpoint = url.pathname.slice(5);
+    if (
+      (post &&
+        ["signup", "login", "logout", "forgot", "reset", "verify"].includes(
+          endpoint,
+        )) ||
+      (req.method === "GET" && ["me", "mail-settings"].includes(endpoint))
+    )
+      return json(200, await accounts.handle(endpoint, req, res, a));
     if (post && url.pathname === "/api/demo") {
       const id = randomUUID(),
         s = {
@@ -356,18 +395,60 @@ const server = http.createServer(async (req, res) => {
           };
         }),
       );
-    const actor = db
-      .prepare("SELECT * FROM tokens WHERE hash=?")
-      .get(hash((req.headers.authorization || "").replace(/^Bearer /, "")));
-    check(actor, "Open your demo workspace first.", 401);
-    const role = req.headers["x-role"] || "retailer";
+    const bearer = (req.headers.authorization || "").replace(/^Bearer\s*/, "");
+    const account = bearer ? null : accounts.current(req);
+    let actor = account
+      ? { shop: account.id, scope: account.role }
+      : db.prepare("SELECT * FROM tokens WHERE hash=?").get(hash(bearer));
+    check(actor, "Open your workspace first.", 401);
+    const role = req.headers["x-role"] || account?.role || "retailer";
     check(
       ["retailer", "supplier"].includes(role) &&
         (actor.scope === "demo" || actor.scope === role),
-      "This device has retailer access only.",
+      "This role is unavailable for this account.",
       403,
     );
+    let rows = [];
+    if (account?.role === "supplier") {
+      rows = accounts.eligible(account);
+      const wanted = post ? a.requestId : url.searchParams.get("requestId");
+      const selected = wanted
+        ? rows.find(
+            (r) =>
+              r.state.request?.id === wanted &&
+              (r.state.request.status === "open" ||
+                r.state.bids.some((b) => b.supplierId === account.id)),
+          )
+        : rows.find((r) => r.state.request?.status === "open");
+      check(
+        !wanted || selected,
+        "Request unavailable in your service zone.",
+        404,
+      );
+      if (post && url.pathname === "/api/action")
+        check(
+          wanted && selected,
+          "Choose the request before sending an offer.",
+        );
+      if (selected) actor = { ...actor, shop: selected.id };
+    }
+    function visible(s) {
+      if (!account) return view(s, role);
+      const result = { ...view(s, role, account.id), account };
+      if (role === "supplier") {
+        result.requests = rows
+          .filter((r) => r.state.request?.status === "open")
+          .map((r) => ({ ...r.state.request, retailer: r.name }));
+        result.orders = rows
+          .flatMap((r) =>
+            r.state.orders.filter((o) => o.supplierId === account.id),
+          )
+          .sort((a, b) => b.acceptedAt.localeCompare(a.acceptedAt));
+      }
+      return result;
+    }
     if (post && url.pathname === "/api/invite") {
+      check(!account, "Sign in on your other device to use this account.", 403);
       check(role === "retailer", "Use the retailer workspace.", 403);
       const invite = secret();
       db.prepare("INSERT INTO invites VALUES(?,?,?)").run(
@@ -383,7 +464,7 @@ const server = http.createServer(async (req, res) => {
       );
       if (post && url.pathname === "/api/action") {
         const key = a.actionId || req.headers["idempotency-key"];
-        const digest = hash(JSON.stringify([role, a]));
+        const digest = hash(JSON.stringify([account?.id || role, a]));
         if (key) {
           check(
             typeof key === "string" && key.length <= 128,
@@ -394,7 +475,7 @@ const server = http.createServer(async (req, res) => {
             .get(actor.shop, key);
           if (old) {
             check(old.hash === digest, "Action ID reused.", 409);
-            return view(s, role);
+            return visible(s);
           }
         }
         check(
@@ -402,7 +483,7 @@ const server = http.createServer(async (req, res) => {
           "Workspace changed. Refresh and review before trying again.",
           409,
         );
-        act(s, a, role);
+        act(s, a, role, account?.id, account?.name);
         db.prepare("UPDATE shops SET state=? WHERE id=?").run(
           JSON.stringify(s),
           actor.shop,
@@ -419,7 +500,7 @@ const server = http.createServer(async (req, res) => {
           "Unknown endpoint.",
           404,
         );
-      return view(s, role);
+      return visible(s);
     });
     json(200, outcome);
   } catch (e) {

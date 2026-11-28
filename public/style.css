@@ -1,244 +1,308 @@
 * {
   box-sizing: border-box;
 }
-html {
-  background: #f8f4e8;
-  color: #193f32;
-  font-family: Arial, sans-serif;
-}
 body {
   margin: 0;
+  font-family: "Segoe UI", Arial, sans-serif;
+  color: #302033;
+  background: #f6f1e7;
 }
 button,
-select,
-input {
+input,
+select {
   font: inherit;
 }
-button,
-select {
+button {
   cursor: pointer;
 }
-button:focus-visible,
-select:focus-visible {
-  outline: 3px solid #c65621;
+:focus-visible {
+  outline: 3px solid #a14b1d;
   outline-offset: 4px;
 }
-.landing {
-  max-width: 1500px;
+.gate {
+  max-width: 1680px;
   margin: auto;
-  padding: 0 clamp(18px, 5vw, 90px);
+  padding: 0 clamp(16px, 4vw, 70px) 24px;
 }
-.mast,
-.foot,
-.lang,
-.roles,
-.landing .voice,
-.mark {
+.gate header,
+.gate footer,
+.brand,
+.gate .opt {
   display: flex;
   align-items: center;
 }
-.mast {
+.gate header {
+  height: 78px;
   justify-content: space-between;
-  padding: 22px 0;
-  border-bottom: 1px solid #a4ac98;
 }
-.mark {
-  font: 700 31px Georgia;
-  letter-spacing: -1.6px;
-  gap: 10px;
+.brand {
+  font: bold 30px Georgia;
+  letter-spacing: -1.5px;
+  gap: 9px;
 }
-.mark img {
-  width: 40px;
+.brand img {
+  width: 36px;
 }
-.lang select {
-  border: 1px solid #9aa58d;
-  border-radius: 30px;
-  padding: 9px 12px;
-  background: transparent;
+.gate button {
+  border: 0;
   color: inherit;
 }
-.hero {
+.gate .demo,
+.gate .link {
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 5px;
+  padding: 12px 4px;
+}
+.gate .spread {
   display: grid;
-  grid-template-columns: 1fr 1.02fr;
-  align-items: center;
-  gap: 4vw;
-  padding: clamp(32px, 6vw, 85px) 0;
+  grid-template-columns: 1.06fr 1fr;
+  min-height: min(740px, calc(100svh - 102px));
+  border: 1px solid #382439;
+  border-radius: 18px;
+  overflow: hidden;
+  box-shadow: 0 8px 0 #38243910;
 }
-.kicker,
-.caption,
-.foot {
-  font: 700 11px/1.5 monospace;
-  letter-spacing: 1.6px;
-  text-transform: uppercase;
+.scene {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: #321e39;
+  color: #ffd3a8;
+  min-height: 550px;
 }
-.kicker {
-  color: #94512c;
-}
-.hero h1 {
+.scene-type {
+  position: absolute;
+  top: 5%;
+  left: 6%;
   font:
-    normal clamp(55px, 6vw, 96px)/0.98 Georgia,
+    900 clamp(64px, 8vw, 140px)/1.4 "Nirmala UI",
     serif;
-  letter-spacing: -0.062em;
-  margin: 20px 0;
+  letter-spacing: -0.06em;
 }
-.hero h1 em {
-  color: #9c4326;
-}
-.intro {
-  font-size: 17px;
-  line-height: 1.55;
-  max-width: 440px;
-  color: #4e5c50;
-}
-.landing .voice {
-  gap: 12px;
-  background: #183f32;
-  color: white;
-  border: 0;
-  padding: 16px 22px;
-  border-radius: 5px;
-  font-weight: bold;
-  margin: 25px 0 8px;
-}
-.landing .voice svg {
-  width: 22px;
-}
-.print {
-  margin: 0;
-  background: #edc16d;
-  border: 1px solid #244634;
-  box-shadow: 5px 5px 0 #d5d3bd;
-  transform: rotate(1deg);
-}
-.print img {
+.bazaar {
+  position: absolute;
   width: 100%;
-  display: block;
-  aspect-ratio: 1.32;
-  object-fit: cover;
+  height: 72%;
+  bottom: 6%;
+  object-fit: contain;
 }
-.caption {
+.scene-foot {
+  position: absolute;
+  bottom: 4%;
+  left: 7%;
+  font: italic 22px Georgia;
+}
+.panel {
+  background: #fffbf2;
+  padding: clamp(22px, 4vw, 68px);
   display: flex;
+  flex-direction: column;
   justify-content: space-between;
-  border-top: 1px solid;
-  padding: 11px 15px;
-  background: #eae6d4;
+  gap: 24px;
 }
-.choice {
-  border-top: 1px solid #98a38e;
-  padding: 22px 0 32px;
+.track {
+  display: flex;
+  gap: 5px;
 }
-.choice h2 {
-  font: normal 32px Georgia;
-  margin: 0 0 18px;
-  letter-spacing: -1px;
-}
-.roles {
-  gap: 16px;
-}
-.tile {
-  flex: 1;
-  text-align: left;
-  border: 1px solid #9ba58e;
-  background: #ebeede;
-  color: #193f32;
+.track i {
+  height: 4px;
   border-radius: 5px;
-  padding: 20px;
-  display: flex;
-  align-items: center;
-  gap: 16px;
+  flex: 1;
+  background: #e5dace;
 }
-.tile:last-child {
-  background: #f3e6ce;
+.track .filled {
+  background: #af452b;
 }
-.tile:hover {
-  border-color: #224835;
-  box-shadow: 0 3px 0 #b9b6a0;
+.body {
+  animation: arrive 0.38s ease-out;
 }
-.tile svg {
-  width: 35px;
-  height: 35px;
+.folio,
+.ticket small {
+  font: 700 12px/1.45 monospace;
+  text-transform: uppercase;
+  letter-spacing: 1.3px;
+  color: #8a402c;
 }
-.tile strong {
-  font: 600 24px Georgia;
-  display: block;
+.panel h1 {
+  font:
+    500 clamp(34px, 3.6vw, 63px)/1.08 Georgia,
+    "Nirmala UI",
+    serif;
+  letter-spacing: -0.045em;
+  margin: 14px 0;
 }
-.tile small {
-  font-size: 14px;
+.desc {
+  line-height: 1.55;
+  color: #615660;
+  max-width: 44ch;
 }
-.arrow {
-  margin-left: auto;
-  font-size: 24px;
+.options {
+  display: grid;
+  gap: 8px;
+  margin-top: 20px;
 }
-.foot {
+.gate .opt {
+  min-height: 49px;
   justify-content: space-between;
-  border-top: 1px solid #a4ac98;
-  padding: 15px 0;
-  color: #566451;
+  padding: 12px 17px;
+  background: #f7f2e9;
+  border: 1px solid #cdbfb4;
+  border-radius: 8px;
+  text-align: left;
 }
-.status {
-  font-size: 14px;
+.gate .opt[aria-pressed="true"] {
+  background: #eee2ed;
+  border-color: #69436d;
+  color: #442648;
 }
-.status:empty {
-  display: none;
+.gate .advance {
+  background: #402544;
+  border-radius: 100px;
+  padding: 15px 23px;
+  color: white;
+  font-weight: 650;
 }
-@media (max-width: 720px) {
-  .hero {
+.gate footer {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.ticket {
+  background: #ffedc8;
+  padding: 20px;
+  border: 1px dashed #af7b55;
+  border-radius: 10px;
+  display: grid;
+  gap: 9px;
+}
+.ticket strong {
+  font: 24px Georgia;
+}
+.ticket output {
+  font: 700 24px monospace;
+}
+.ticket button {
+  justify-self: start;
+  background: #fff8e7;
+  padding: 9px 15px;
+  border-radius: 20px;
+}
+.ticket.applied {
+  background: #e6efd6;
+}
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (max-width: 760px) {
+  .gate header {
+    height: 60px;
+  }
+  .gate .spread {
     grid-template-columns: 1fr;
-    gap: 25px;
   }
-  .print {
-    max-width: 560px;
+  .scene {
+    min-height: 125px;
   }
-  .hero h1 {
-    font-size: 58px;
+  .scene-type {
+    font-size: 62px;
+    top: 5%;
+    left: 5%;
   }
-  .roles {
-    align-items: stretch;
-    flex-direction: column;
+  .bazaar {
+    width: 56%;
+    height: 100%;
+    right: 0;
+    bottom: 0;
   }
-  .mast {
-    padding: 14px 0;
+  .scene-foot {
+    font-size: 15px;
+    bottom: 8%;
   }
-  .choice h2 {
-    font-size: 26px;
+  .panel {
+    padding: 22px;
+    gap: 20px;
   }
-  .tile {
-    padding: 14px;
+  .gate .advance {
+    min-height: 48px;
   }
-  .foot {
-    font-size: 9px;
+  .brand {
+    font-size: 24px;
   }
 }
-
-@media (max-width: 720px) {
-  .landing {
-    display: flex;
-    flex-direction: column;
+@media (prefers-reduced-motion: reduce) {
+  .body {
+    animation: none;
   }
-  .hero {
-    display: contents;
-  }
-  .hero > div {
-    padding: 30px 0 20px;
-  }
-  .print {
-    order: 3;
-    margin: 0 2px 25px;
-  }
-  .choice {
-    order: 2;
-    padding: 16px 0 24px;
-  }
-  .foot {
-    order: 4;
-  }
-  .hero h1 {
-    margin: 12px 0;
-  }
-  .intro {
-    margin: 10px 0;
-  }
-  .landing .voice {
-    margin: 16px 0 5px;
-  }
+}
+.guide-box {
+  margin-top: 12px;
+}
+.guide-box summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.guide-box form {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  margin-top: 10px;
+}
+.guide-box small,
+.guide-box p {
+  grid-column: 1/-1;
+}
+.guide-box input {
+  min-width: 0;
+  padding: 9px;
+}
+.guide-box button {
+  border-radius: 8px;
+  padding: 0 15px;
+  background: #eee2ed;
+}
+.exercise {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.exercise button {
+  min-width: 44px;
+  min-height: 44px;
+}
+.exercise label {
+  display: grid;
+  gap: 5px;
+  font-size: 0.875rem;
+}
+.exercise input {
+  font: inherit;
+  padding: 8px;
+  border: 1px solid #a28871;
+  border-radius: 6px;
+  max-width: 100%;
+}
+.ticket output {
+  overflow-wrap: anywhere;
+}
+.gate .demo {
+  background: #402544;
+  color: #fff8eb;
+  border-radius: 30px;
+  padding: 11px 18px;
+  text-decoration: none;
+  font-weight: 650;
+}
+.gate .opt:hover {
+  border-color: #69436d;
+}
+.gate .advance:hover,
+.gate .demo:hover {
+  background: #60345e;
 }

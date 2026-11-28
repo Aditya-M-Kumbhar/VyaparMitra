@@ -1,0 +1,133 @@
+const windows = new Map();
+const hour = 3600000;
+function allowance(client) {
+  const now = Date.now();
+  for (const [key, value] of windows)
+    if (value.until <= now) windows.delete(key);
+  const global = windows.get("global") || { count: 0, until: now + hour };
+  const local = windows.get(client) || { count: 0, until: now + hour };
+  if (global.count >= 80 || local.count >= 8) return false;
+  global.count++;
+  local.count++;
+  windows.set("global", global);
+  windows.set(client, local);
+  return true;
+}
+export async function serveCounterGuide(req, res) {
+  const send = (status, value) => {
+    res.writeHead(status, {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+    });
+    res.end(JSON.stringify(value));
+  };
+  if (!process.env.GROQ_API_KEY)
+    return send(503, { error: "guide_unconfigured" });
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 2048) return send(413, { error: "too_long" });
+    chunks.push(chunk);
+  }
+  let data;
+  try {
+    data = JSON.parse(Buffer.concat(chunks));
+  } catch {
+    return send(400, { error: "invalid_question" });
+  }
+  if (
+    typeof data?.question !== "string" ||
+    !data.question.trim() ||
+    data.question.length > 400
+  )
+    return send(400, { error: "invalid_question" });
+  if (!allowance(req.socket.remoteAddress))
+    return send(429, { error: "guide_busy" });
+  try {
+    const response = await fetch(
+      "https://api.groq.com/openai/v1/chat/completions",
+      {
+        method: "POST",
+        signal: AbortSignal.timeout(12000),
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + process.env.GROQ_API_KEY,
+        },
+        body: JSON.stringify({
+          model: "openai/gpt-oss-20b",
+          reasoning_effort: "low",
+          max_completion_tokens: 600,
+          messages: [
+            {
+              role: "system",
+              content:
+                "You are the VyaparSathi product guide. Answer in " +
+                ({ hi: "Hindi", mr: "Marathi", en: "English" }[data.lang] ||
+                  "English") +
+                ". Use 1-3 simple sentences. Only explain these features: retailer stock list by voice, typing or catalogue, correcting quantities, teaching product nicknames, requests with deadlines, supplier replies with quantities, total and arrival, comparing full/on-time/partial offers, reviewing and explicitly accepting an order, opening receipts. Try the demo opens private practice. You cannot access accounts, prices or orders or take actions. For anything else say you can explain how to use the counter.",
+            },
+            { role: "user", content: data.question },
+          ],
+        }),
+      },
+    );
+    if (!response.ok) return send(503, { error: "guide_busy" });
+    const answer = (await response.json()).choices?.[0]?.message?.content;
+    if (typeof answer !== "string" || !answer.trim())
+      return send(503, { error: "guide_busy" });
+    return send(200, { answer: answer.slice(0, 1500) });
+  } catch {
+    return send(503, { error: "guide_busy" });
+  }
+}
+export async function serveTranscription(req, res) {
+  const send = (status, value) => {
+    res.writeHead(status, {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+    });
+    res.end(JSON.stringify(value));
+  };
+  if (!process.env.GROQ_API_KEY)
+    return send(503, { error: "Cloud dictation needs a configured Groq key." });
+  const formats = {
+    "audio/webm": "webm",
+    "audio/mp4": "mp4",
+    "audio/ogg": "ogg",
+  };
+  const type = (req.headers["content-type"] || "").split(";")[0],
+    extension = formats[type];
+  if (!extension) return send(415, { error: "Unsupported audio type." });
+  if (!allowance("audio-" + req.socket.remoteAddress))
+    return send(429, { error: "Cloud dictation limit reached." });
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 1500000) return send(413, { error: "Recording too long." });
+    chunks.push(chunk);
+  }
+  if (!size) return send(400, { error: "Empty recording." });
+  const form = new FormData();
+  form.append("file", new Blob(chunks, { type }), "counter." + extension);
+  form.append("model", "whisper-large-v3-turbo");
+  const lang = req.headers["x-language"];
+  if (["en", "hi", "mr"].includes(lang)) form.append("language", lang);
+  try {
+    const r = await fetch(
+      "https://api.groq.com/openai/v1/audio/transcriptions",
+      {
+        method: "POST",
+        headers: { Authorization: "Bearer " + process.env.GROQ_API_KEY },
+        body: form,
+        signal: AbortSignal.timeout(20000),
+      },
+    );
+    if (!r.ok) return send(503, { error: "Cloud dictation is unavailable." });
+    const { text } = await r.json();
+    return send(200, { text: String(text || "").slice(0, 2000) });
+  } catch {
+    return send(503, { error: "Cloud dictation is unavailable." });
+  }
+}

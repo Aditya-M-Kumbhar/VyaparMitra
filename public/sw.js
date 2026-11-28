@@ -1,9 +1,18 @@
 self.addEventListener("install", (e) =>
   e.waitUntil(
     caches
-      .open("counter-v1")
+      .open("counter-v2")
       .then((c) =>
-        c.addAll(["/", "/style.css", "/home.js", "/icon.svg", "/shop.svg"]),
+        c.addAll([
+          "/",
+          "/style.css",
+          "/home.js",
+          "/icon.svg",
+          "/market.svg",
+          "/onboarding-copy.js",
+          "/guide-box.js",
+          "/exercises.js",
+        ]),
       ),
   ),
 );
