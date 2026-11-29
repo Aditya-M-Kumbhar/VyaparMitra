@@ -579,3 +579,212 @@ dialog::backdrop {
 .voice-review small {
   line-height: 1.4;
 }
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: #f8f5ec;
+  border-bottom: 1px solid #d8d3c5;
+}
+.site-header .mast {
+  justify-content: flex-start;
+  padding-block: 10px;
+  min-height: 63px;
+}
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.header-actions button,
+.header-actions a {
+  white-space: nowrap;
+  gap: 6px;
+}
+.demo-tag,
+.bag-count {
+  padding: 3px 7px;
+  border-radius: 7px;
+  font-size: 11px;
+  white-space: nowrap;
+  background: #ede5d5;
+  color: #334038;
+}
+.section-nav {
+  margin: 0 auto;
+  max-width: 1320px;
+  padding: 0 max(20px, 4vw);
+  gap: 9px;
+  display: flex;
+  flex-wrap: nowrap;
+  overflow: auto;
+}
+.section-nav button {
+  position: relative;
+  background: none;
+  border: 0;
+  border-radius: 9px 9px 0 0;
+  min-width: max-content;
+  color: #52594d;
+  min-height: 45px;
+}
+.section-nav button::after {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 0;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: #366146;
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.22s ease;
+}
+.section-nav button[aria-current="page"] {
+  background: #e5ecdf;
+  color: #234435;
+}
+.section-nav button[aria-current="page"]::after {
+  transform: scaleX(1);
+  animation: nav-enter 0.25s ease;
+}
+.header-actions button,
+.header-actions a,
+.section-nav button {
+  transition:
+    background-color 0.18s ease,
+    color 0.18s ease;
+}
+.page-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 15px;
+  padding: 32px 0 20px;
+}
+.page-heading h1 {
+  font:
+    500 clamp(37px, 5vw, 62px)/1.05 Georgia,
+    serif;
+  letter-spacing: -0.055em;
+  margin: 5px 0;
+}
+.page-heading p {
+  margin: 8px 0 0;
+  color: #556258;
+}
+.workspace-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #6c5540;
+}
+.heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.heading-actions a {
+  font-size: 14px;
+  text-underline-offset: 3px;
+}
+.page-panel {
+  animation: nav-panel 0.2s ease-out;
+}
+.shop-grid {
+  margin-top: 4px;
+}
+.basket {
+  top: 80px;
+  scroll-margin-top: 84px;
+}
+.nav-menu {
+  display: grid;
+  gap: 10px;
+  margin-top: 15px;
+}
+.shop-steps {
+  padding-left: 24px;
+}
+.shop-steps p {
+  margin: 3px 0 12px;
+}
+@keyframes nav-enter {
+  from {
+    transform: scaleX(0.25);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+@keyframes nav-panel {
+  from {
+    opacity: 0.7;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (max-width: 720px) {
+  .site-header .mast {
+    padding: 8px 12px;
+    min-height: 56px;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .site-header .brand {
+    font-size: 18px;
+    gap: 4px;
+  }
+  .site-header .brand img {
+    width: 25px;
+  }
+  .header-actions {
+    gap: 3px;
+  }
+  .header-actions button,
+  .header-actions a {
+    font-size: 12px;
+    padding: 7px;
+    min-height: 42px;
+  }
+  .section-nav {
+    padding: 0 8px;
+    gap: 2px;
+  }
+  .section-nav button {
+    padding-inline: 10px;
+    font-size: 13px;
+  }
+  .demo-tag {
+    display: none;
+  }
+  .page-heading {
+    padding: 22px 0 14px;
+    gap: 10px;
+  }
+  .basket {
+    scroll-margin-top: 70px;
+  }
+  .customer-heading .primary {
+    width: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .page-panel,
+  .section-nav button::after {
+    animation: none;
+  }
+  .section-nav button::after,
+  .header-actions button,
+  .header-actions a,
+  .section-nav button {
+    transition: none;
+  }
+}

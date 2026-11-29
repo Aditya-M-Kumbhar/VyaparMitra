@@ -43,12 +43,49 @@ let store,
   query = "",
   pending = false,
   speaking = false;
+const shopSections = [
+  ["stock", "Inventory"],
+  ["sales", "Sales"],
+  ["market", "Market audio"],
+  ["settings", "Settings"],
+];
+function topNav(title) {
+  const mode = store?.sample ? '<span class="demo-tag">Sample shop</span>' : "";
+  const home = shopId
+    ? location.pathname + location.search
+    : demoMode
+      ? "/?demo=1"
+      : "/";
+  return (
+    '<header class="site-header"><div class="mast"><a href="' +
+    h(home) +
+    '" class="brand"><img alt="" src="/icon.svg">VyaparSathi</a>' +
+    mode +
+    '<div class="header-actions">' +
+    (shopId
+      ? '<button data-action="customer-intro">How to shop</button><button class="primary" data-action="jump-basket">Your list <span class="bag-count">' +
+        Object.values(cart).reduce((sum, n) => sum + n, 0) +
+        "</span></button>"
+      : '<button data-action="tour">Introduction</button>' +
+        (store
+          ? '<a class="primary" href="' +
+            h(link()) +
+            '" target="_blank" rel="noopener">Storefront <span aria-hidden="true">↗</span></a>'
+          : "")) +
+    "</div></div>" +
+    (!shopId && store
+      ? '<nav class="section-nav" aria-label="Owner navigation">' +
+        buttons(shopSections) +
+        "</nav>"
+      : "") +
+    "</header>"
+  );
+}
 const shell = (title, inside) =>
-  '<header class="mast"><a href="' +
-  (shopId ? h(location.pathname + location.search) : "/") +
-  '" class="brand"><img alt="" src="/icon.svg">VyaparSathi</a><span>' +
-  title +
-  "</span></header><main>" +
+  topNav(title) +
+  '<main id="main" aria-label="' +
+  h(title) +
+  '">' +
   inside +
   '<p class="status" aria-live="polite"></p></main><dialog></dialog>';
 const status = (s) => {
@@ -63,8 +100,8 @@ const buttons = (names) =>
       ([key, label]) =>
         '<button class="nav" data-tab="' +
         key +
-        '" aria-pressed="' +
-        (tab === key) +
+        '" aria-current="' +
+        (tab === key ? "page" : "false") +
         '">' +
         label +
         "</button>",
@@ -83,15 +120,6 @@ function stats(rows) {
   );
 }
 function owner() {
-  const nav =
-    "<nav>" +
-    buttons([
-      ["stock", "Inventory"],
-      ["sales", "Sales analysis"],
-      ["market", "Market audio"],
-      ["settings", "Shop settings"],
-    ]) +
-    '<button data-action="tour">Replay walkthrough</button></nav>';
   let body;
   if (tab === "stock")
     body =
@@ -149,16 +177,17 @@ function owner() {
       '" maxlength="100"></label><p>Checkout uses a test QR. It records a simulated sale without moving money. The UPI ID is saved privately for payment setup.</p><button class="primary">Save settings</button></form></section>';
   ctx.innerHTML = shell(
     store.sample ? "Sample data · test payments" : "Owner counter",
-    '<section class="hero"><div><span class="eyebrow">SHOP COUNTER</span><h1>' +
+    '<section class="page-heading"><div><span class="workspace-label">' +
+      (demoMode ? "SAMPLE WORKSPACE" : "OWNER COUNTER") +
+      "</span><h1>" +
       h(store.name) +
-      '</h1><p>Manage your shelf, see what sells, and share your customer storefront.</p><div class="bar"><a class="primary" href="' +
-      h(link()) +
-      '" target="_blank" rel="noopener">Open customer storefront ↗</a><button data-action="copy">Copy shop link</button></div></div><img src="/market.svg" alt=""></section>' +
-      (demoMode
-        ? '<p class="sample-banner">Sample sales and stock are ready to explore. <a href="/">Return to my shop</a></p>'
-        : '<p class="sample-banner"><a href="/?demo=1">Explore sample stock and sales ↗</a></p>') +
-      nav +
-      body,
+      '</h1></div><div class="heading-actions"><button data-action="copy">Copy shop link</button><a href="' +
+      (demoMode ? "/" : "/?demo=1") +
+      '">' +
+      (demoMode ? "Return to my shop" : "Try sample shop") +
+      '</a></div></section><div class="page-panel">' +
+      body +
+      "</div>",
   );
   if (tab === "market")
     ctx.querySelector("#news-lang").value =
@@ -236,9 +265,9 @@ function buyer() {
   const total = lines.reduce((sum, i) => sum + i.price * cart[i.id], 0);
   ctx.innerHTML = shell(
     "Customer storefront",
-    '<section class="hero compact"><div><span class="eyebrow">CUSTOMER STOREFRONT</span><h1>' +
+    '<section class="page-heading customer-heading"><div><span class="workspace-label">CUSTOMER STOREFRONT</span><h1>' +
       h(store.name) +
-      '</h1><p>Pick what you need, scan a list, or say it in your own words.</p><div class="bar"><button class="primary" data-action="voice">Speak a shopping list</button><button data-action="scan">Scan or import a list</button><button data-action="read-cart">Listen to my list</button></div></div><img src="/market.svg" alt=""></section><div class="twocol shop-grid"><section><div class="bar search"><h2>Browse stock</h2><input id="search" type="search" placeholder="Search products" aria-label="Search products" value="' +
+      '</h1><p>Browse stock or bring your own shopping list.</p></div><button class="primary" data-action="list-tools">Add from a list</button></section><div class="twocol shop-grid"><section><div class="bar search"><h2>Browse stock</h2><input id="search" type="search" placeholder="Find a product" aria-label="Search products" value="' +
       h(query) +
       '"></div><div class="cards">' +
       products
@@ -272,7 +301,7 @@ function buyer() {
         )
         .join("") +
       (products.length ? "" : "<p>No products match your search.</p>") +
-      '</div></section><aside class="paper basket"><h2>Your list</h2>' +
+      '</div></section><aside class="paper basket" id="shopping-basket" tabindex="-1"><h2>Your list</h2>' +
       (lines.length
         ? lines
             .map(
@@ -466,6 +495,29 @@ function showReceipt(result) {
 }
 async function action(k) {
   if (k === "tour") return startTour();
+  if (k === "list-tools") {
+    modal(
+      '<h2>Add from a list</h2><div class="nav-menu"><button class="primary" data-action="voice">Speak a shopping list</button><button data-action="scan">Scan or import a list</button></div>',
+    );
+    return;
+  }
+  if (k === "jump-basket") {
+    const basket = ctx.querySelector("#shopping-basket");
+    basket.focus({ preventScroll: true });
+    basket.scrollIntoView({
+      block: "start",
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "instant"
+        : "smooth",
+    });
+    return;
+  }
+  if (k === "customer-intro") {
+    modal(
+      '<h2>How to shop</h2><ol class="shop-steps"><li><strong>Build your list</strong><p>Choose products or use Add from a list to speak, scan, or paste a list.</p></li><li><strong>Check your quantities</strong><p>Open Your list to review products and prices before checkout.</p></li><li><strong>Try the payment preview</strong><p>Get a test QR and confirm the test payment to receive your list and receipt.</p></li></ol><button class="primary" data-action="close">Start shopping</button>',
+    );
+    return;
+  }
   if (k === "voice") {
     modal("");
     const d = ctx.querySelector("dialog");
@@ -635,13 +687,33 @@ ctx.addEventListener("click", (e) => {
     window.speechSynthesis?.cancel();
     speaking = false;
     tab = b.dataset.tab;
-    if (tab === "stock" || tab === "sales") {
-      void run(b, async () => {
-        await refresh();
-        if (tab === "sales") report = null;
-        draw();
-      });
-    } else draw();
+    const selected = tab;
+    if (selected === "sales") report = null;
+    draw();
+    ctx
+      .querySelector('[data-tab="' + selected + '"]')
+      ?.focus({ preventScroll: true });
+    if (selected === "stock" || selected === "sales") {
+      void call("init", {})
+        .then((updated) => {
+          if (
+            tab !== selected ||
+            !ctx.querySelector(".section-nav") ||
+            pending ||
+            updated.version < store.version
+          )
+            return;
+          store = updated;
+          if (selected === "sales" && report) return;
+          const focused = document.activeElement?.dataset.tab === selected;
+          draw();
+          if (focused)
+            ctx
+              .querySelector('[data-tab="' + selected + '"]')
+              ?.focus({ preventScroll: true });
+        })
+        .catch((error) => status(error.message));
+    }
     return;
   }
   if (b.dataset.item) return edit(b.dataset.item);

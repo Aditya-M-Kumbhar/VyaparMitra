@@ -1,6 +1,6 @@
 # VyaparSathi
 
-VyaparSathi gives a kirana owner a stock ledger, a shared customer storefront, test QR checkout, sales reports, and a spoken market briefing. The first owner visit opens a skippable walkthrough in English, Hindi or Marathi. Returning visitors open the dashboard directly and can select **Replay walkthrough**. Customer links open the storefront directly. A private browser cookie keeps that shop available on the same browser and origin. The storefront link works for customers without an owner cookie. Clearing the cookie or switching browser profiles creates a different shop.
+VyaparSathi gives a kirana owner a stock ledger, a shared customer storefront, test QR checkout, sales reports, and a spoken market briefing. The first owner visit opens a skippable walkthrough in English, Hindi or Marathi. Returning visitors open the dashboard directly and can select **Introduction** in the top bar. Customer links open the storefront directly. **How to shop** opens the customer introduction. **Your list** jumps to the basket. A private browser cookie keeps that shop available on the same browser and origin. The storefront link works for customers without an owner cookie. Clearing the cookie or switching browser profiles creates a different shop.
 
 ## Run
 
@@ -8,7 +8,7 @@ Use Node 24. Run npm ci and npm start, then open http://localhost:3000. Local st
 
 ## Try an order
 
-1. The counter starts with editable seed stock. Set the shop name and optional UPI ID under **Shop settings**. Use **Open customer storefront** to view the shop.
+1. The counter starts with editable seed stock. Set the shop name and optional UPI ID under **Shop settings**. Use **Storefront** to view the shop.
 2. Pick products from available stock, paste a shopping list, or import a QR image, text file, or clear English list photo. QR and photo processing run in the browser. Photo OCR requires network access to load its recognition assets.
 3. Choose **Get test QR**, then **Confirm test payment**. The QR contains a test reference and amount. The UPI ID stays private. No payment-provider connection, live transfer, settlement or bank verification occurs.
 4. Download the receipt. The backend checks availability again, then records the test sale and deducts stock in one transaction. A repeated confirmation returns the existing receipt.
