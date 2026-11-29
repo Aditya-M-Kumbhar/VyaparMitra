@@ -169,7 +169,14 @@ export async function shopApi(endpoint, req, res, db, data, query, json) {
     if (endpoint === "public" && !post) {
       const row = await db.one("shops", { id: "inventory:" + id });
       check(row, "Shop not found.", 404);
-      return json(200, publicShop(row.state));
+      const sample = Boolean(row.state.sample);
+      const owned = await owner(req, db, sample);
+      return json(200, {
+        ...publicShop(row.state),
+        ...(owned?.id === row.id
+          ? { ownerPortal: sample ? "/?demo=1" : "/" }
+          : {}),
+      });
     }
     check(post, "Unsupported method.", 405);
     return json(

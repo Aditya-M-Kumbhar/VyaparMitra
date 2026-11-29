@@ -54,6 +54,18 @@ test("inventory checkout isolates owners, protects the last unit and records a s
   });
   const { data: listed } = await call("public", { query: { shop: shop.id } });
   assert.equal(Object.hasOwn(listed, "upi"), false);
+  assert.equal(listed.ownerPortal, undefined);
+  const { data: ownerListing } = await call("public", {
+    cookie,
+    query: { shop: shop.id },
+  });
+  assert.equal(ownerListing.ownerPortal, "/");
+  const other = await call("init", { body: {} });
+  const { data: otherListing } = await call("public", {
+    cookie: other.cookie,
+    query: { shop: shop.id },
+  });
+  assert.equal(otherListing.ownerPortal, undefined);
   const items = [{ id: first.id, qty: 1, price: 1 }],
     body = { shop: shop.id, items };
   const { data: a } = await call("checkout", { body }),

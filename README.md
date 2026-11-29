@@ -1,6 +1,6 @@
 # VyaparSathi
 
-VyaparSathi gives a kirana owner a stock ledger, a shared customer storefront, test QR checkout, sales reports, and a spoken market briefing. The first owner visit opens a skippable walkthrough in English, Hindi or Marathi. Returning visitors open the dashboard directly and can select **Introduction** in the top bar. Customer links open the storefront directly. **How to shop** opens the customer introduction. **Your list** jumps to the basket. A private browser cookie keeps that shop available on the same browser and origin. The storefront link works for customers without an owner cookie. Clearing the cookie or switching browser profiles creates a different shop.
+VyaparSathi gives a kirana owner a stock ledger, a shared customer storefront, test QR checkout, sales reports, and a spoken market briefing. The first owner visit opens a skippable walkthrough in English, Hindi or Marathi. Returning visitors open the dashboard directly and can select **Introduction** in the top bar. Customer links open the storefront directly. **How to shop** opens the customer introduction. **Your list** jumps to the basket. Owners viewing their storefront can select **Back to owner portal**. A private browser cookie keeps that shop available on the same browser and origin. The storefront link works for customers without an owner cookie. Clearing the cookie or switching browser profiles creates a different shop.
 
 ## Run
 

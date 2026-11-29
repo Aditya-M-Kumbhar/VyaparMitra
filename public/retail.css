@@ -788,3 +788,25 @@ dialog::backdrop {
     transition: none;
   }
 }
+.owner-return {
+  max-width: 1320px;
+  margin: auto;
+  padding: 0 max(20px, 4vw);
+}
+.owner-return a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  color: #254837;
+  font-size: 14px;
+  font-weight: 650;
+  text-underline-offset: 3px;
+}
+@media (max-width: 720px) {
+  .owner-return {
+    padding-inline: 12px;
+  }
+  .site-header:has(.owner-return) + main .basket {
+    scroll-margin-top: 111px;
+  }
+}

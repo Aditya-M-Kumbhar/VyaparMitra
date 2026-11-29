@@ -49,7 +49,7 @@ const shopSections = [
   ["market", "Market audio"],
   ["settings", "Settings"],
 ];
-function topNav(title) {
+function topNav() {
   const mode = store?.sample ? '<span class="demo-tag">Sample shop</span>' : "";
   const home = shopId
     ? location.pathname + location.search
@@ -70,7 +70,7 @@ function topNav(title) {
         (store
           ? '<a class="primary" href="' +
             h(link()) +
-            '" target="_blank" rel="noopener">Storefront <span aria-hidden="true">↗</span></a>'
+            '">Storefront <span aria-hidden="true">→</span></a>'
           : "")) +
     "</div></div>" +
     (!shopId && store
@@ -78,11 +78,16 @@ function topNav(title) {
         buttons(shopSections) +
         "</nav>"
       : "") +
+    (shopId && store?.ownerPortal
+      ? '<div class="owner-return"><a href="' +
+        h(store.ownerPortal) +
+        '">← Back to owner portal</a></div>'
+      : "") +
     "</header>"
   );
 }
 const shell = (title, inside) =>
-  topNav(title) +
+  topNav() +
   '<main id="main" aria-label="' +
   h(title) +
   '">' +
