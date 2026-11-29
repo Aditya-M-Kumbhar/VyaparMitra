@@ -99,12 +99,30 @@ export async function serveTranscription(
       return send(429, { error: "Speech limit reached." });
     try {
       const bytes = await speechBody(req, 800044);
+      const header = req.headers["x-speech-keyterms"];
+      let keyterms = [];
+      if (typeof header === "string" && header.length < 4200) {
+        try {
+          const words = JSON.parse(decodeURIComponent(header));
+          if (Array.isArray(words))
+            keyterms = words
+              .filter(
+                (word) =>
+                  typeof word === "string" &&
+                  word.length >= 2 &&
+                  word.length <= 40 &&
+                  /^[\p{L}\p{M}\p{N} -]+$/u.test(word),
+              )
+              .slice(0, 12);
+        } catch {}
+      }
       return send(
         200,
         await runSpeech("transcribe", {
           bytes,
           lang: req.headers["x-language"],
           provider,
+          keyterms,
         }),
       );
     } catch (e) {

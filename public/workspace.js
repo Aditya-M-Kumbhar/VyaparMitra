@@ -175,7 +175,7 @@ export async function openWorkspace(
       state = joined.state;
       role = "retailer";
       page = "draft";
-      history.replaceState(null, "", location.pathname);
+      history.replaceState(null, "", location.pathname + location.search);
     } else if (token) state = await api("state");
     else {
       const d = await api("demo", {});
@@ -222,7 +222,7 @@ export async function openWorkspace(
       openWorkspace(role, lang, preferredPage, options);
     $("#fresh-work").onclick = () => {
       localStorage.removeItem("vs-workspace");
-      history.replaceState(null, "", location.pathname);
+      history.replaceState(null, "", location.pathname + location.search);
       openWorkspace(role, lang);
     };
   }
@@ -504,6 +504,14 @@ function offers() {
         role === "retailer" ? "Open order book" : "Switch to retailer",
         role === "retailer" ? "draft" : "switch",
       ) +
+      (!accountMode && role === "retailer" && !state.draft.length
+        ? btn(
+            local("Try sample bids", "नमूना बोलियाँ देखें", "नमुना दर पाहा"),
+            "sample-request",
+            "",
+            true,
+          )
+        : "") +
       "</section>"
     );
   const open = r.status === "open",
@@ -842,7 +850,13 @@ async function handle(a, v) {
     return;
   }
   if (a === "home") {
-    location.assign(location.pathname);
+    location.assign(
+      location.pathname === "/bidding.html"
+        ? new URLSearchParams(location.search).get("demo") === "1"
+          ? "/?demo=1"
+          : "/"
+        : location.pathname,
+    );
     return;
   }
   if (a === "switch") {
@@ -994,6 +1008,19 @@ async function handle(a, v) {
         },
       },
     );
+    return;
+  }
+  if (
+    a === "sample-request" &&
+    !accountMode &&
+    role === "retailer" &&
+    !state.request &&
+    !state.draft.length
+  ) {
+    await act("setLine", { productId: "good-day", qty: 3 });
+    await act("request", { deadline: "09:00" });
+    await act("samples");
+    draw("Sample offers loaded.");
     return;
   }
   if (a === "samples") {

@@ -27,7 +27,7 @@ Use HTTPS for a public storefront. A copied localhost link works on the developm
 
 Choose **Explore sample shop** on the intro or open http://localhost:3000/?demo=1. A fresh sample shop starts with nine products, six sample receipts for the current month and one reorder alert. Its storefront, stock edits and additional test sales stay in that sample shop. **Return to my shop** opens the regular counter.
 
-On the customer storefront, choose **Speak a shopping list**. Dictate or type a single product line in English, Hindi or Marathi. For example, the English review can suggest box when it hears kartoon, then ask how many listed packs one box contains. The user chooses the product, meaning and count before anything changes. The Remember option saves that meaning and conversion on this browser for that product and language. It does not train the microphone recognizer.
+On the customer storefront, choose **Speak a shopping list**. Dictate or type a single product line in English, Hindi or Marathi. For example, the English review can suggest box when it hears kartoon, then ask how many listed packs one box contains. The user chooses the product, meaning and count before anything changes. The Remember option saves that meaning and conversion on this browser for that shop, product and language. When a product is unclear, the review asks for the product and quantity. Giving it a nickname teaches that browser to recognize the nickname on later shopping lists. Use Hear the question for a spoken clarification. When the customer chooses Sarvam, up to twelve confirmed vocabulary terms can accompany the recording as recognition hints. The app stores confirmed words locally.
 
 ## Render environment
 
@@ -44,4 +44,9 @@ English market RSS uses no key. The primary microphone and read-aloud use browse
 
 ## Browser regression check
 
-Run npm run test:browser with Microsoft Edge installed, or set BROWSER_EXECUTABLE to a Chromium executable. The suite starts a separate server and database. Set TEST_LIVE_EXTERNAL=1 to exercise live OCR assets and market feeds as well. Microphone events and speech playback use test doubles so the tests can run without audio devices.
+Run npm run test:browser with Microsoft Edge installed, or set BROWSER_EXECUTABLE to a Chromium executable. The suite starts a separate server and database. Set TEST_LIVE_EXTERNAL=1 to exercise live OCR assets and market feeds as well. Set MONGODB_TEST_URI to a dedicated test replica set to run the browser suite with MongoDB. It uses and removes its own temporary database. Microphone events and speech playback use test doubles so the tests can run without audio devices.
+
+
+## Supplier bids
+
+Open **Supplier bids** from the owner navigation. **Try sample bids** starts a practice request and shows three labelled quotes. Compare their price, delivery time and coverage, or switch to the supplier view to enter a quote. This practice workspace uses wholesale orders and stays separate from customer test checkout and retail stock.

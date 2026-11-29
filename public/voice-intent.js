@@ -82,7 +82,7 @@ export function labelFor(term, language) {
     return { en: "pack", hi: "पैक", mr: "पॅक" }[language];
   return "";
 }
-export function interpretLocally(transcript, catalogue) {
+export function interpretLocally(transcript, catalogue, aliases = {}) {
   const text = " " + normalize(transcript) + " ";
   if (
     /\b(?:no|remove|cancel|without|nahi|nahin|nako|instead|actually|rather)\b|नहीं|नको/.test(
@@ -90,15 +90,24 @@ export function interpretLocally(transcript, catalogue) {
     )
   )
     return null;
-  const matches = catalogue.filter(
-    (i) =>
-      (" " + normalize(i.name) + " ").trim() &&
-      text.includes(" " + normalize(i.name) + " "),
-  );
-  if (matches.length !== 1) return null;
-  const item = matches[0];
+  const names = catalogue
+    .map((item) => {
+      const vocab = [
+        normalize(item.name),
+        ...Object.entries(aliases)
+          .filter(([, id]) => id === item.id)
+          .map(([name]) => normalize(name)),
+      ];
+      const word = vocab
+        .filter((name) => name && text.includes(" " + name + " "))
+        .sort((a, b) => b.length - a.length)[0];
+      return { item, word };
+    })
+    .filter((x) => x.word);
+  if (names.length !== 1) return null;
+  const { item, word } = names[0];
   const parts = text
-    .replace(" " + normalize(item.name) + " ", " ")
+    .replace(" " + word + " ", " ")
     .trim()
     .split(/\s+/);
   const quantities = parts
@@ -125,7 +134,7 @@ export function interpretLocally(transcript, catalogue) {
       ? preceding
       : following || "";
   const filler =
-    /^(please|thanks|for|के|चाहिए|पाहिजे|द्या|मला|चाहिये|chahiye|pahije)$/;
+    /^(please|thanks|for|of|the|के|चाहिए|पाहिजे|द्या|मला|चाहिये|chahiye|pahije)$/;
   const relevant = term && !filler.test(term) ? term : "";
   return { itemId: item.id, qty: q.value, term: relevant };
 }

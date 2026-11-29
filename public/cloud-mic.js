@@ -3,7 +3,7 @@ export async function cloudMicrophone(
   onText,
   onStatus,
   provider = "groq",
-  { endpoint = "/api/transcribe", onDone = () => {} } = {},
+  { endpoint = "/api/transcribe", onDone = () => {}, keyterms = [] } = {},
 ) {
   const messages = {
     en: [
@@ -55,6 +55,13 @@ export async function cloudMicrophone(
             "Content-Type": audio.type,
             "X-Language": lang,
             "X-Speech-Provider": provider,
+            ...(keyterms.length
+              ? {
+                  "X-Speech-Keyterms": encodeURIComponent(
+                    JSON.stringify(keyterms),
+                  ),
+                }
+              : {}),
           },
           body: audio,
           signal: upload.signal,

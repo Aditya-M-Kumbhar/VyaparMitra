@@ -116,7 +116,11 @@ function topNav() {
     "</div></div>" +
     (!shopId && store
       ? '<nav class="section-nav" aria-label="Owner navigation">' +
-        buttons(shopSections) +
+        buttons(shopSections.slice(0, 2)) +
+        '<a class="section-link" href="/bidding.html' +
+        (demoMode ? "?demo=1" : "") +
+        '">Supplier bids</a>' +
+        buttons(shopSections.slice(2)) +
         "</nav>"
       : "") +
     (shopId && store?.ownerPortal

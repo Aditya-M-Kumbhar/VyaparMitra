@@ -58,3 +58,19 @@ test("Groq gets context and invalid IDs fall back to a reviewable local result",
     { itemId: "good", qty: 4, term: "cartoon" },
   );
 });
+
+test("a confirmed nickname resolves to the chosen product on later lists", () => {
+  assert.equal(interpretLocally("4 kartoon of chai biscuit", catalogue), null);
+  assert.deepEqual(
+    interpretLocally("4 kartoon of chai biscuit", catalogue, {
+      "chai biscuit": "good",
+    }),
+    { itemId: "good", qty: 4, term: "kartoon" },
+  );
+  assert.equal(
+    interpretLocally("4 kartoon of chai biscuit", catalogue, {
+      "chai biscuit": "hidden",
+    }),
+    null,
+  );
+});

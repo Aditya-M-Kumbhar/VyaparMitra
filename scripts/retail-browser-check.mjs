@@ -6,6 +6,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import QRCode from "qrcode";
+import { MongoClient } from "mongodb";
+import { randomUUID } from "node:crypto";
+
+const mongoTestUri = process.env.MONGODB_TEST_URI;
+const database = "vyapar_browser_" + randomUUID().replaceAll("-", "");
+const mongoUri =
+  mongoTestUri?.replace(
+    /^(mongodb(?:\+srv)?:\/\/[^/?]+)(?:\/[^?]*)?/,
+    "$1/" + database,
+  ) || "";
+if (mongoTestUri && mongoUri === mongoTestUri)
+  throw Error("Invalid MONGODB_TEST_URI");
 
 const dir = await mkdtemp(join(tmpdir(), "vyapar-browser-"));
 const proc = spawn(process.execPath, ["server.mjs"], {
@@ -14,8 +26,8 @@ const proc = spawn(process.execPath, ["server.mjs"], {
     PORT: "0",
     HOST: "127.0.0.1",
     DATA_DIR: dir,
-    MONGODB_URI: "",
-    REQUIRE_MONGODB: "0",
+    MONGODB_URI: mongoUri,
+    REQUIRE_MONGODB: mongoUri ? "1" : "0",
     GROQ_API_KEY: "",
     AZURE_TRANSLATOR_KEY: "",
     SARVAM_API_KEY: "browser-test-only",
@@ -31,6 +43,10 @@ try {
     }),
   ]);
   const base = "http://127.0.0.1:" + line.toString().trim().split(" ").at(-1);
+  const health = await fetch(base + "/health").then((response) =>
+    response.json(),
+  );
+  assert.equal(health.storage, mongoUri ? "mongodb" : "sqlite");
   const dev = process.env.BROWSER_EXECUTABLE;
   browser = await chromium.launch({
     ...(dev ? { executablePath: dev } : { channel: "msedge" }),
@@ -128,10 +144,17 @@ try {
     .click();
   await shopper.getByRole("searchbox").fill("");
   await shopper.getByRole("button", { name: "Speak a shopping list" }).click();
+  let sarvamCalls = 0;
   await shopper.route("**/api/shop/transcribe?shop=*", (route) => {
     const request = route.request();
     assert.equal(request.headers()["content-type"], "audio/wav");
     assert.equal(request.headers()["x-language"], "en");
+    if (++sarvamCalls === 2)
+      assert.ok(
+        JSON.parse(
+          decodeURIComponent(request.headers()["x-speech-keyterms"]),
+        ).includes("chai biscuit"),
+      );
     assert.equal(request.postDataBuffer().subarray(0, 4).toString(), "RIFF");
     return route.fulfill({ json: { text: "Rice x 2", provider: "sarvam" } });
   });
@@ -157,6 +180,14 @@ try {
   );
   await shopper.getByLabel("Shop units per container").fill("2");
   await shopper.getByLabel(/Remember this meaning/).check();
+  await shopper
+    .getByLabel(/What do you call this product/)
+    .fill("chai biscuit");
+  await shopper.getByRole("button", { name: "Hear the question" }).click();
+  assert.match(
+    await shopper.evaluate(() => window.testSpeech.at(-1)),
+    /kartoon/,
+  );
   await shopper.getByRole("button", { name: "Add to list" }).click();
   await shopper
     .locator(".basket")
@@ -168,12 +199,28 @@ try {
     .getByText(/4 × box/)
     .waitFor();
   await shopper.getByRole("button", { name: "Speak a shopping list" }).click();
-  await shopper.getByRole("button", { name: "Microphone" }).click();
+  await shopper.getByRole("button", { name: "Use Sarvam backup" }).click();
+  await finish.waitFor();
+  await new Promise((resolve) => setTimeout(resolve, 850));
+  await finish.click();
+  await shopper.waitForFunction(() =>
+    [...document.querySelectorAll("dialog textarea")].some(
+      (field) => field.value === "Rice x 2",
+    ),
+  );
+  await shopper
+    .getByLabel("What did you say?")
+    .fill("4 kartoon of chai biscuit");
   await shopper.getByRole("button", { name: "Interpret", exact: true }).click();
   assert.equal(
     await shopper.getByLabel("Shop units per container").inputValue(),
     "2",
   );
+  assert.match(
+    await shopper.locator(".voice-review select option:checked").textContent(),
+    /Good Day/,
+  );
+  await shopper.getByText(/Remembered for this product/).waitFor();
   await shopper.getByRole("button", { name: "Close", exact: true }).click();
   await shopper.getByRole("button", { name: "Scan or paste a list" }).click();
   await shopper.locator("#scan-file").setInputFiles({
@@ -340,9 +387,30 @@ try {
       ),
       false,
     );
+  await owner.evaluate(() =>
+    localStorage.setItem("retail-tour-language", "en"),
+  );
+  await owner.getByRole("link", { name: "Supplier bids" }).click();
+  await owner.getByRole("heading", { name: "Supplier bids" }).waitFor();
+  await owner.getByRole("button", { name: "Try sample bids" }).click();
+  await owner.getByText(/Market Road Traders · sample/).waitFor();
+  assert.equal(
+    await owner.getByRole("button", { name: "Review offer" }).count(),
+    3,
+  );
+  await owner.getByRole("button", { name: "Switch role" }).click();
+  await owner.getByRole("button", { name: "Prepare quote" }).waitFor();
+  await owner.getByRole("button", { name: "Switch role" }).click();
+  await owner.getByRole("button", { name: "Offers", exact: true }).click();
+  await owner.getByRole("button", { name: "Review offer" }).first().click();
+  await owner.getByRole("button", { name: "Accept this demo offer" }).click();
+  await owner.getByRole("heading", { name: "Confirmed orders" }).waitFor();
+  await owner.getByRole("link", { name: "Owner portal" }).click();
+  await owner.getByRole("heading", { name: "Sales analysis" }).waitFor();
+  assert.match(await owner.locator(".stats").innerText(), /Receipts\s+7/);
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: onboarding, sample isolation and owner navigation, inventory/settings, shopper help, search/pick, microphone event and vocabulary, QR/import, draft persistence, list and receipt downloads, checkout, stock, date report, market playback controls.",
+    "PASS: onboarding, sample isolation and owner navigation, inventory/settings, shopper help, search/pick, microphone event and vocabulary, QR/import, draft persistence, list and receipt downloads, checkout, stock, date report, market playback controls, supplier bidding and acceptance, remembered product aliases and Sarvam recognition hints.",
   );
 } finally {
   await browser?.close();
@@ -350,6 +418,14 @@ try {
     const exited = once(proc, "exit");
     proc.kill();
     await exited;
+  }
+  if (mongoUri) {
+    const client = new MongoClient(mongoUri);
+    try {
+      await client.db(database).dropDatabase();
+    } finally {
+      await client.close();
+    }
   }
   await rm(dir, { recursive: true, force: true });
 }

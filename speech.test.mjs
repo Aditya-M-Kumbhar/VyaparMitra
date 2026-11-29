@@ -151,10 +151,20 @@ test("storefront Sarvam backup validates the shop and pins the speech provider",
     assert.equal(url, "https://api.sarvam.ai/speech-to-text");
     assert.equal(options.headers["api-subscription-key"], "test-sarvam");
     assert.equal(options.body.get("language_code"), "hi-IN");
+    assert.deepEqual(JSON.parse(options.body.get("keyterms")), [
+      "chai biscuit",
+    ]);
     return Response.json({ transcript: "चार पैकेट चावल" });
   });
-  assert.deepEqual(await send(id), {
-    status: 200,
-    body: { provider: "sarvam", text: "चार पैकेट चावल" },
-  });
+  assert.deepEqual(
+    await send(id, {
+      "x-speech-keyterms": encodeURIComponent(
+        JSON.stringify(["chai biscuit", "invalid <&>"]),
+      ),
+    }),
+    {
+      status: 200,
+      body: { provider: "sarvam", text: "चार पैकेट चावल" },
+    },
+  );
 });

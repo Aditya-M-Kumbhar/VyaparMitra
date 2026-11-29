@@ -856,3 +856,43 @@ dialog::backdrop {
 .list-builder {
   scroll-margin-top: 116px;
 }
+.section-nav .section-link {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  padding: 0 12px;
+  min-height: 45px;
+  text-decoration: none;
+  font-weight: 600;
+  color: #52594d;
+  border-radius: 9px 9px 0 0;
+}
+.section-nav .section-link:hover {
+  background: #e5ecdf;
+  color: #234435;
+}
+.bidding-intro {
+  padding: 22px max(4vw, 16px) 8px;
+  background: #f8f4e9;
+}
+.bidding-intro h1 {
+  margin: 0;
+  font:
+    500 clamp(32px, 5vw, 52px) Georgia,
+    serif;
+}
+.bidding-intro p {
+  margin: 8px 0;
+}
+.bidding-intro + #app .ws {
+  min-height: auto;
+}
+@media (max-width: 720px) {
+  .section-nav .section-link {
+    font-size: 13px;
+    padding-inline: 10px;
+  }
+}
+.fields[hidden] {
+  display: none;
+}

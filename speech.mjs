@@ -51,6 +51,8 @@ async function service(provider, mode, input, env, request) {
       form.append("model", "saaras:v4");
       form.append("mode", "transcribe");
       form.append("language_code", language);
+      if (input.keyterms?.length)
+        form.append("keyterms", JSON.stringify(input.keyterms));
       const r = await send(
         "https://api.sarvam.ai/speech-to-text",
         { headers, body: form },
