@@ -1,4 +1,4 @@
-const cacheName = "retail-shell-v5";
+const cacheName = "retail-shell-v6";
 self.addEventListener("install", (event) =>
   event.waitUntil(
     (async () => {

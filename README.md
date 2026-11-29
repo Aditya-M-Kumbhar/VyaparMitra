@@ -8,8 +8,8 @@ Use Node 24. Run npm ci and npm start, then open http://localhost:3000. Local st
 
 ## Try an order
 
-1. The counter starts with editable seed stock. Set the shop name and optional UPI ID under **Shop settings**. Use **Storefront** to view the shop.
-2. Pick products from available stock, paste a shopping list, or import a QR image, text file, or clear English list photo. QR and photo processing run in the browser. Photo OCR requires network access to load its recognition assets.
+1. The counter starts with editable seed stock. Set the shop name and optional UPI ID under **Shop settings**. Use **Create shopping list** on the dashboard to open the list builder.
+2. Use the list builder to speak, pick products, paste a shopping list, or import a QR image, text file, or clear English list photo. The draft stays in the current tab across a reload. Download it before checkout if you want to reuse it later. QR and photo processing run in the browser. Photo OCR requires network access to load its recognition assets.
 3. Choose **Get test QR**, then **Confirm test payment**. The QR contains a test reference and amount. The UPI ID stays private. No payment-provider connection, live transfer, settlement or bank verification occurs.
 4. Download the receipt. The backend checks availability again, then records the test sale and deducts stock in one transaction. A repeated confirmation returns the existing receipt.
 5. Open **Sales analysis** for date-range totals, demand by product, daily sales and current reorder alerts. The report can be spoken aloud. Reports label the sales as simulated.
@@ -40,3 +40,7 @@ Create the Render Blueprint from the repository. Set MONGODB_URI to the Atlas da
 | AZURE_TRANSLATOR_KEY and AZURE_TRANSLATOR_REGION | Optional translation of news headlines for Hindi and Marathi audio. The region can be empty for a global Translator resource. |
 
 English market RSS uses no key. Customer dictation and read-aloud use browser speech support. Sarvam, Azure Speech, Azure AI Language and Resend are used by integrations retained from the earlier workflow. The current retail storefront can run without those credentials. Test QR requires no UPI gateway key.
+
+## Browser regression check
+
+Run npm run test:browser with Microsoft Edge installed, or set BROWSER_EXECUTABLE to a Chromium executable. The suite starts a separate server and database. Set TEST_LIVE_EXTERNAL=1 to exercise live OCR assets and market feeds as well. Microphone events and speech playback use test doubles so the tests can run without audio devices.

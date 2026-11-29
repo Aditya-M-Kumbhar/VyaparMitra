@@ -1,0 +1,330 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium } from "playwright-core";
+import QRCode from "qrcode";
+
+const dir = await mkdtemp(join(tmpdir(), "vyapar-browser-"));
+const proc = spawn(process.execPath, ["server.mjs"], {
+  env: {
+    ...process.env,
+    PORT: "0",
+    HOST: "127.0.0.1",
+    DATA_DIR: dir,
+    MONGODB_URI: "",
+    REQUIRE_MONGODB: "0",
+    GROQ_API_KEY: "",
+    AZURE_TRANSLATOR_KEY: "",
+  },
+  stdio: ["ignore", "pipe", "inherit"],
+});
+let browser;
+try {
+  const [line] = await Promise.race([
+    once(proc.stdout, "data"),
+    once(proc, "exit").then(() => {
+      throw Error("App did not start");
+    }),
+  ]);
+  const base = "http://127.0.0.1:" + line.toString().trim().split(" ").at(-1);
+  const dev = process.env.BROWSER_EXECUTABLE;
+  browser = await chromium.launch(
+    dev ? { executablePath: dev } : { channel: "msedge" },
+  );
+  const ownerContext = await browser.newContext({
+    viewport: { width: 1280, height: 850 },
+    permissions: ["clipboard-read", "clipboard-write"],
+  });
+  const owner = await ownerContext.newPage();
+  const errors = [];
+  owner.on("pageerror", (e) => errors.push(e.message));
+  await owner.goto(base);
+  await owner
+    .getByRole("heading", { name: "Welcome to your shop counter" })
+    .waitFor();
+  await owner.getByRole("button", { name: "मराठी" }).click();
+  await owner.getByRole("button", { name: /पुढे/ }).click();
+  await owner.getByRole("button", { name: "विक्री विश्लेषण" }).click();
+  await owner.getByRole("button", { name: /पुढे/ }).click();
+  for (let step = 0; step < 5; step++) {
+    const before = await owner.locator("output").textContent();
+    await owner.getByRole("button", { name: /वापरून पाहा/ }).click();
+    assert.notEqual(await owner.locator("output").textContent(), before);
+    if (step < 4) await owner.getByRole("button", { name: /पुढे/ }).click();
+  }
+  await owner.getByRole("button", { name: /माझा काउंटर उघडा/ }).click();
+  await owner.getByRole("heading", { name: "Sales analysis" }).waitFor();
+  await owner.goto(base + "/?demo=1");
+  await owner.getByRole("heading", { name: "Sales analysis" }).waitFor();
+  assert.match(await owner.locator(".stats").innerText(), /Receipts\s+6/);
+  await owner.getByRole("button", { name: "Copy shop link" }).click();
+  await owner.getByText("Shop link copied.").waitFor();
+  const shop = await owner.evaluate(() => navigator.clipboard.readText());
+  await owner.getByRole("link", { name: "Create shopping list" }).click();
+  await owner
+    .getByRole("heading", { name: "Create your shopping list" })
+    .waitFor();
+  await owner.getByRole("link", { name: "Back to owner portal" }).click();
+  await owner.getByRole("heading", { name: "Sales analysis" }).waitFor();
+  await owner.getByRole("button", { name: "Settings" }).click();
+  await owner.getByLabel("Shop name").fill("Retail QA Kirana");
+  await owner.getByLabel("Owner UPI ID").fill("retail-qa@test");
+  await owner.getByRole("button", { name: "Save settings" }).click();
+  await owner.getByText("Saved.", { exact: true }).waitFor();
+  await owner.getByRole("button", { name: "Inventory" }).click();
+  await owner.getByRole("button", { name: "Add product" }).click();
+  await owner.getByLabel("Product name").fill("Retail QA Chana");
+  await owner.getByLabel("Category", { exact: true }).fill("Pulses");
+  await owner.getByLabel("Pack or unit").fill("500 g");
+  await owner.getByLabel("Price in ₹").fill("26.50");
+  await owner.getByLabel("Stock count").fill("3");
+  await owner.getByRole("button", { name: "Save product" }).click();
+  await owner.getByRole("row").filter({ hasText: "Retail QA Chana" }).waitFor();
+
+  const shopperContext = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    acceptDownloads: true,
+  });
+  await shopperContext.addInitScript(() => {
+    window.testSpeech = [];
+    window.speechSynthesis.speak = (u) => window.testSpeech.push(u.text);
+    window.SpeechRecognition = class {
+      start() {
+        this.onstart?.();
+        this.onresult?.({
+          results: [[{ transcript: "4 kartoon of Good Day biscuits" }]],
+        });
+      }
+      abort() {}
+    };
+  });
+  const shopper = await shopperContext.newPage();
+  shopper.on("pageerror", (e) => errors.push(e.message));
+  await shopper.goto(shop);
+  await shopper.getByRole("heading", { name: "Retail QA Kirana" }).waitFor();
+  assert.equal(
+    await shopper.getByRole("link", { name: "Back to owner portal" }).count(),
+    0,
+  );
+  await shopper.getByRole("button", { name: "How to shop" }).click();
+  await shopper.getByRole("button", { name: "Start shopping" }).click();
+  await shopper.getByRole("button", { name: "Pick products" }).click();
+  assert.equal(
+    await shopper.evaluate(() => document.activeElement.id),
+    "search",
+  );
+  await shopper.getByRole("searchbox").fill("Chana");
+  assert.equal(await shopper.locator(".product").count(), 1);
+  await shopper
+    .getByRole("button", { name: "Add one Retail QA Chana" })
+    .click();
+  await shopper.getByRole("searchbox").fill("");
+  await shopper.getByRole("button", { name: "Speak a shopping list" }).click();
+  await shopper.getByRole("button", { name: "Microphone" }).click();
+  await shopper.getByRole("button", { name: "Interpret", exact: true }).click();
+  assert.equal(await shopper.getByLabel("Number requested").inputValue(), "4");
+  assert.equal(
+    await shopper.getByLabel(/What does this word mean/).inputValue(),
+    "box",
+  );
+  await shopper.getByLabel("Shop units per container").fill("2");
+  await shopper.getByLabel(/Remember this meaning/).check();
+  await shopper.getByRole("button", { name: "Add to list" }).click();
+  await shopper
+    .locator(".basket")
+    .getByText(/4 × box/)
+    .waitFor();
+  await shopper.reload();
+  await shopper
+    .locator(".basket")
+    .getByText(/4 × box/)
+    .waitFor();
+  await shopper.getByRole("button", { name: "Speak a shopping list" }).click();
+  await shopper.getByRole("button", { name: "Microphone" }).click();
+  await shopper.getByRole("button", { name: "Interpret", exact: true }).click();
+  assert.equal(
+    await shopper.getByLabel("Shop units per container").inputValue(),
+    "2",
+  );
+  await shopper.getByRole("button", { name: "Close", exact: true }).click();
+  await shopper.getByRole("button", { name: "Scan or paste a list" }).click();
+  await shopper.locator("#scan-file").setInputFiles({
+    name: "qr.png",
+    mimeType: "image/png",
+    buffer: await QRCode.toBuffer("Rice [1 kg] x 2"),
+  });
+  await shopper.getByText("QR read. Review the list text.").waitFor();
+  await shopper.getByRole("button", { name: "Match products" }).click();
+  await shopper
+    .locator(".basket")
+    .getByText(/2 × Rice/)
+    .waitFor();
+  if (process.env.TEST_LIVE_EXTERNAL === "1") {
+    await shopper.getByRole("button", { name: "Scan or paste a list" }).click();
+    const photo = await shopper.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 700;
+      canvas.height = 160;
+      const g = canvas.getContext("2d");
+      g.fillStyle = "white";
+      g.fillRect(0, 0, 700, 160);
+      g.fillStyle = "black";
+      g.font = "bold 48px Arial";
+      g.fillText("Sugar x 2", 24, 85);
+      return canvas.toDataURL("image/png").split(",")[1];
+    });
+    await shopper.locator("#scan-file").setInputFiles({
+      name: "list.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(photo, "base64"),
+    });
+    await shopper
+      .getByText("Check the scanned text before matching.")
+      .waitFor({ timeout: 40000 });
+    await shopper.getByRole("button", { name: "Match products" }).click();
+    await shopper
+      .locator(".basket")
+      .getByText(/2 × Sugar/)
+      .waitFor();
+  }
+  await shopper.getByRole("button", { name: /^Your list/ }).click();
+  assert.equal(
+    await shopper.evaluate(() => document.activeElement.id),
+    "shopping-basket",
+  );
+  const listDownload = shopper.waitForEvent("download");
+  await shopper.getByRole("button", { name: "Download list" }).click();
+  const draftFile = await (await listDownload).path();
+  assert.match(
+    await readFile(draftFile, "utf8"),
+    /Good Day biscuits \[1 pack\] x 8/,
+  );
+  await shopper.getByRole("button", { name: "Listen to list" }).click();
+  assert.match(
+    await shopper.evaluate(() => window.testSpeech.at(-1)),
+    /8 Good Day biscuits/,
+  );
+  await shopper.getByRole("button", { name: "Get test QR" }).click();
+  assert.match(
+    await shopper.getByAltText("Test checkout QR code").getAttribute("src"),
+    /^data:image\/png;base64,/,
+  );
+  await shopper.getByRole("button", { name: "Confirm test payment" }).click();
+  await shopper.getByRole("heading", { name: "Shopping receipt" }).waitFor();
+  const receipt = shopper.waitForEvent("download");
+  await shopper
+    .getByRole("dialog")
+    .getByRole("button", { name: "Download list" })
+    .click();
+  assert.match(
+    await readFile(await (await receipt).path(), "utf8"),
+    /No money moved/,
+  );
+  await shopper
+    .getByRole("dialog")
+    .getByRole("button", { name: "Close" })
+    .click();
+  await shopper
+    .locator(".product")
+    .filter({ hasText: "Retail QA Chana" })
+    .getByText(/2 available/)
+    .waitFor();
+  await shopper.reload();
+  await shopper
+    .locator(".basket")
+    .getByText("Add products to get started.")
+    .waitFor();
+
+  await shopper
+    .getByRole("button", { name: "Add one Retail QA Chana" })
+    .click();
+  await shopper.getByRole("button", { name: "Get test QR" }).click();
+  await shopper.getByAltText("Test checkout QR code").waitFor();
+  await owner
+    .getByRole("row")
+    .filter({ hasText: "Retail QA Chana" })
+    .getByRole("button", { name: "Edit" })
+    .click();
+  await owner.getByLabel("Stock count").fill("0");
+  await owner.getByRole("button", { name: "Save product" }).click();
+  await owner.getByText(/Stock changed while you were editing/).waitFor();
+  assert.equal(await owner.getByLabel("Stock count").inputValue(), "0");
+  await owner.getByRole("button", { name: "Save product" }).click();
+  await owner.getByRole("dialog").waitFor({ state: "hidden" });
+  await owner
+    .getByRole("row")
+    .filter({ hasText: "Retail QA Chana" })
+    .getByRole("cell", { name: "0", exact: true })
+    .waitFor();
+  await shopper.getByRole("button", { name: "Confirm test payment" }).click();
+  await shopper
+    .getByText(/insufficient stock.*Review the refreshed list/)
+    .waitFor();
+  assert.equal(
+    await shopper.getByRole("button", { name: "Get test QR" }).isDisabled(),
+    true,
+  );
+  await shopper
+    .locator(".product")
+    .filter({ hasText: "Retail QA Chana" })
+    .getByText(/Sold out/)
+    .waitFor();
+  await owner.getByRole("button", { name: "Sales", exact: true }).click();
+  await owner.waitForFunction(() =>
+    /Receipts\s+7/.test(document.querySelector(".stats")?.innerText),
+  );
+  await owner.getByLabel("From").fill("2000-01-01");
+  await owner.getByLabel("Through").fill("2000-01-02");
+  await owner.getByRole("button", { name: "Run report" }).click();
+  await owner.getByText("No sales in this date range yet.").waitFor();
+  await owner.evaluate(() => {
+    window.testSpeech = [];
+    speechSynthesis.speak = (u) => window.testSpeech.push(u.text);
+  });
+  await owner.getByRole("button", { name: "Listen to report" }).click();
+  assert.match(
+    await owner.evaluate(() => window.testSpeech.at(-1)),
+    /2000-01-01/,
+  );
+  await owner.getByRole("button", { name: "Market audio" }).click();
+  await owner.getByLabel("Language").selectOption("en");
+  if (process.env.TEST_LIVE_EXTERNAL !== "1")
+    await owner.route("**/api/shop/market?*", (route) =>
+      route.fulfill({
+        json: {
+          articles: [
+            { title: "Staple prices steady", source: "Test publisher" },
+          ],
+          stale: false,
+        },
+      }),
+    );
+  await owner.getByRole("button", { name: "Play market briefing" }).click();
+  await owner
+    .getByRole("button", { name: "Stop audio" })
+    .waitFor({ timeout: 20000 });
+  assert.ok(await owner.evaluate(() => window.testSpeech.at(-1)?.length));
+  await owner.getByRole("button", { name: "Stop audio" }).click();
+  for (const page of [owner, shopper])
+    assert.equal(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth > innerWidth,
+      ),
+      false,
+    );
+  assert.deepEqual(errors, []);
+  console.log(
+    "PASS: onboarding, sample isolation and owner navigation, inventory/settings, shopper help, search/pick, microphone event and vocabulary, QR/import, draft persistence, list and receipt downloads, checkout, stock, date report, market playback controls.",
+  );
+} finally {
+  await browser?.close();
+  if (proc.exitCode === null) {
+    const exited = once(proc, "exit");
+    proc.kill();
+    await exited;
+  }
+  await rm(dir, { recursive: true, force: true });
+}

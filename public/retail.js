@@ -5,6 +5,43 @@ const shopId = new URLSearchParams(location.search).get("shop");
 const demoMode =
   !shopId && new URLSearchParams(location.search).get("demo") === "1";
 const voiceQuantities = new Map();
+const draftKey = "vyapar-list:" + shopId;
+const maxQuantity = 999;
+function saveDraft() {
+  try {
+    sessionStorage.setItem(
+      draftKey,
+      JSON.stringify({ cart, spoken: [...voiceQuantities] }),
+    );
+  } catch {}
+}
+function restoreDraft() {
+  try {
+    const draft = JSON.parse(sessionStorage.getItem(draftKey) || "{}");
+    for (const item of store.items) {
+      const count = draft.cart?.[item.id];
+      if (!Number.isSafeInteger(count) || count < 1) continue;
+      cart[item.id] = Math.min(count, item.stock, maxQuantity);
+      const spoken =
+        Array.isArray(draft.spoken) &&
+        draft.spoken.find(
+          (entry) => Array.isArray(entry) && entry[0] === item.id,
+        )?.[1];
+      if (typeof spoken === "string" && count === cart[item.id])
+        voiceQuantities.set(item.id, spoken);
+    }
+  } catch {}
+}
+function downloadText(name, text) {
+  const url = URL.createObjectURL(
+    new Blob([text], { type: "text/plain;charset=utf-8" }),
+  );
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 const h = (s) =>
   String(s ?? "").replace(
     /[&<>"']/g,
@@ -31,7 +68,11 @@ const call = async (path, data) => {
         },
   );
   const result = await r.json();
-  if (!r.ok) throw Error(result.error || "Could not complete that action.");
+  if (!r.ok)
+    throw Object.assign(
+      Error(result.error || "Could not complete that action."),
+      { status: r.status },
+    );
   return result;
 };
 let store,
@@ -94,7 +135,7 @@ const shell = (title, inside) =>
   inside +
   '<p class="status" aria-live="polite"></p></main><dialog></dialog>';
 const status = (s) => {
-  const e = ctx.querySelector(".status");
+  const e = ctx.querySelector(".list-feedback") || ctx.querySelector(".status");
   if (e) e.textContent = s;
 };
 const link = () =>
@@ -186,7 +227,9 @@ function owner() {
       (demoMode ? "SAMPLE WORKSPACE" : "OWNER COUNTER") +
       "</span><h1>" +
       h(store.name) +
-      '</h1></div><div class="heading-actions"><button data-action="copy">Copy shop link</button><a href="' +
+      '</h1></div><div class="heading-actions"><a class="primary" href="' +
+      h(link()) +
+      '">Create shopping list <span aria-hidden="true">→</span></a><button data-action="copy">Copy shop link</button><a href="' +
       (demoMode ? "/" : "/?demo=1") +
       '">' +
       (demoMode ? "Return to my shop" : "Try sample shop") +
@@ -272,7 +315,7 @@ function buyer() {
     "Customer storefront",
     '<section class="page-heading customer-heading"><div><span class="workspace-label">CUSTOMER STOREFRONT</span><h1>' +
       h(store.name) +
-      '</h1><p>Browse stock or bring your own shopping list.</p></div><button class="primary" data-action="list-tools">Add from a list</button></section><div class="twocol shop-grid"><section><div class="bar search"><h2>Browse stock</h2><input id="search" type="search" placeholder="Find a product" aria-label="Search products" value="' +
+      '</h1></div></section><section class="paper list-builder" aria-labelledby="create-title"><div><h2 id="create-title">Create your shopping list</h2><p>Say what you need, import an existing list, or pick products from this shop.</p></div><div class="bar"><button class="primary" data-action="voice">Speak a shopping list</button><button data-action="scan">Scan or paste a list</button><button data-action="browse">Pick products</button></div><p class="list-feedback" role="status"></p></section><div class="twocol shop-grid"><section><div class="bar search" id="browse-stock"><h2>Browse stock</h2><input id="search" type="search" placeholder="Find a product" aria-label="Search products" value="' +
       h(query) +
       '"></div><div class="cards">' +
       products
@@ -301,7 +344,9 @@ function buyer() {
             '" aria-label="Add one ' +
             h(i.name) +
             '" ' +
-            ((cart[i.id] || 0) >= i.stock ? "disabled" : "") +
+            ((cart[i.id] || 0) >= Math.min(i.stock, maxQuantity)
+              ? "disabled"
+              : "") +
             ">+</button></div></div></article>",
         )
         .join("") +
@@ -328,7 +373,11 @@ function buyer() {
       cash(total) +
       '</strong></div><button class="primary" data-action="checkout" ' +
       (lines.length ? "" : "disabled") +
-      ">Get test QR</button></aside></div>",
+      ">Get test QR</button>" +
+      (lines.length
+        ? '<div class="basket-tools"><button data-action="download-list">Download list</button><button data-action="read-cart">Listen to list</button></div>'
+        : "") +
+      "</aside></div>",
   );
 }
 const draw = () => (shopId ? buyer() : owner());
@@ -344,6 +393,7 @@ async function refresh() {
     shopId ? "public?shop=" + encodeURIComponent(shopId) : "init",
     shopId ? undefined : {},
   );
+  if (shopId) restoreDraft();
   draw();
 }
 function edit(id) {
@@ -417,19 +467,26 @@ function parseList(value) {
     .slice(0, 100)) {
     const prefix = line.match(/^(\d+)\s*[x×]?\s+(.+)$/i),
       suffix = line.match(/^(.+?)\s*[x×:]\s*(\d+)$/i);
-    const label = (prefix?.[2] || suffix?.[1] || line).trim().toLowerCase();
+    const description = (prefix?.[2] || suffix?.[1] || line)
+      .trim()
+      .toLowerCase();
+    const pack = description.match(/^(.+?)\s*\[([^\]]+)\]$/);
+    const label = pack?.[1].trim() || description;
+    const choices = pack
+      ? store.items.filter((i) => i.unit.toLowerCase() === pack[2].trim())
+      : store.items;
     const qty = Number(prefix?.[1] || suffix?.[2] || 1);
-    const hits = store.items.filter((x) => x.name.toLowerCase() === label);
+    const hits = choices.filter((x) => x.name.toLowerCase() === label);
     const candidates = hits.length
       ? hits
-      : store.items.filter((x) => x.name.toLowerCase().includes(label));
+      : choices.filter((x) => x.name.toLowerCase().includes(label));
     if (candidates.length !== 1 || qty < 1) {
       unknown.push(line);
       continue;
     }
     const i = candidates[0],
       next = (matched[i.id] || 0) + qty;
-    if (next > i.stock) {
+    if (next > Math.min(i.stock, maxQuantity)) {
       unknown.push(line);
       continue;
     }
@@ -441,6 +498,7 @@ function showReceipt(result) {
   order = null;
   cart = {};
   voiceQuantities.clear();
+  saveDraft();
   draw();
   modal(
     '<h2>Shopping receipt</h2><p class="pill">Test sale · no money moved</p><p>' +
@@ -498,12 +556,45 @@ function showReceipt(result) {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
 }
+async function checkoutCall(endpoint, payload) {
+  try {
+    return await call(endpoint, payload);
+  } catch (error) {
+    if (error.status !== 409) throw error;
+    const updated = await call(
+      "public?shop=" + encodeURIComponent(shopId),
+    ).catch(() => null);
+    if (updated) {
+      if (ctx.querySelector("dialog")?.open)
+        ctx.querySelector("dialog").close();
+      store = updated;
+      cart = {};
+      voiceQuantities.clear();
+      restoreDraft();
+      saveDraft();
+      order = null;
+      buyer();
+      ctx.querySelector(".list-builder")?.scrollIntoView({ block: "start" });
+      throw Error(
+        error.message + " Review the refreshed list and request a new test QR.",
+      );
+    }
+    throw error;
+  }
+}
 async function action(k) {
   if (k === "tour") return startTour();
-  if (k === "list-tools") {
-    modal(
-      '<h2>Add from a list</h2><div class="nav-menu"><button class="primary" data-action="voice">Speak a shopping list</button><button data-action="scan">Scan or import a list</button></div>',
-    );
+  if (k === "browse") {
+    const input = ctx.querySelector("#search");
+    input.focus({ preventScroll: true });
+    ctx.querySelector("#browse-stock").scrollIntoView({ block: "start" });
+    return;
+  }
+  if (k === "download-list") {
+    const lines = store.items
+      .filter((i) => cart[i.id])
+      .map((i) => i.name + " [" + i.unit + "] x " + cart[i.id]);
+    downloadText("shopping-list.txt", lines.join("\n") + "\n");
     return;
   }
   if (k === "jump-basket") {
@@ -519,7 +610,7 @@ async function action(k) {
   }
   if (k === "customer-intro") {
     modal(
-      '<h2>How to shop</h2><ol class="shop-steps"><li><strong>Build your list</strong><p>Choose products or use Add from a list to speak, scan, or paste a list.</p></li><li><strong>Check your quantities</strong><p>Open Your list to review products and prices before checkout.</p></li><li><strong>Try the payment preview</strong><p>Get a test QR and confirm the test payment to receive your list and receipt.</p></li></ol><button class="primary" data-action="close">Start shopping</button>',
+      '<h2>How to shop</h2><ol class="shop-steps"><li><strong>Build your list</strong><p>Use Create your shopping list to speak, scan, paste, or pick products.</p></li><li><strong>Check your quantities</strong><p>Open Your list to review products and prices before checkout.</p></li><li><strong>Try the payment preview</strong><p>Get a test QR and confirm the test payment to receive your list and receipt.</p></li></ol><button class="primary" data-action="close">Start shopping</button>',
     );
     return;
   }
@@ -528,10 +619,10 @@ async function action(k) {
     const d = ctx.querySelector("dialog");
     shoppingVoice(d, store, call, (item, qty, spoken) => {
       const next = (cart[item.id] || 0) + qty;
-      if (next > item.stock)
+      if (next > Math.min(item.stock, maxQuantity))
         return (
           "Only " +
-          item.stock +
+          Math.min(item.stock, maxQuantity) +
           " shop units of " +
           item.name +
           " are available."
@@ -541,6 +632,7 @@ async function action(k) {
       if (spoken.meaning && !existing)
         voiceQuantities.set(item.id, spoken.count + " × " + spoken.meaning);
       else voiceQuantities.delete(item.id);
+      saveDraft();
       d.close();
       buyer();
       status("Added " + qty + " × " + item.name + " to your list.");
@@ -599,7 +691,7 @@ async function action(k) {
     return;
   }
   if (k === "checkout") {
-    order = await call("checkout", {
+    order = await checkoutCall("checkout", {
       shop: shopId,
       items: Object.entries(cart)
         .filter(([, qty]) => qty > 0)
@@ -615,7 +707,10 @@ async function action(k) {
     return;
   }
   if (k === "confirm" && order) {
-    const result = await call("confirm", { shop: shopId, code: order.code });
+    const result = await checkoutCall("confirm", {
+      shop: shopId,
+      code: order.code,
+    });
     try {
       store = await call("public?shop=" + encodeURIComponent(shopId));
     } catch {}
@@ -705,6 +800,8 @@ ctx.addEventListener("click", (e) => {
             tab !== selected ||
             !ctx.querySelector(".section-nav") ||
             pending ||
+            ctx.querySelector("dialog[open]") ||
+            document.activeElement?.closest("#dates") ||
             updated.version < store.version
           )
             return;
@@ -726,10 +823,15 @@ ctx.addEventListener("click", (e) => {
     const i = store.items.find((x) => x.id === b.dataset.id),
       n = Math.max(
         0,
-        Math.min(i.stock, (cart[i.id] || 0) + Number(b.dataset.change)),
+        Math.min(
+          i.stock,
+          maxQuantity,
+          (cart[i.id] || 0) + Number(b.dataset.change),
+        ),
       );
     cart[i.id] = n;
     voiceQuantities.delete(i.id);
+    saveDraft();
     buyer();
     ctx
       .querySelector(
@@ -778,7 +880,18 @@ ctx.addEventListener("submit", (e) => {
       try {
         store = await call("edit", { ...payload, version: store.version });
       } catch (error) {
-        if (error.message.startsWith("Stock has changed")) await refresh();
+        if (error.status === 409) {
+          const latest = await call("init", {}).catch(() => null);
+          if (latest) {
+            store = latest;
+            const item = latest.items.find((i) => i.id === payload.item?.id);
+            throw Error(
+              "Stock changed while you were editing. " +
+                (item ? "Current stock is " + item.stock + ". " : "") +
+                "Review your edits and save again.",
+            );
+          }
+        }
         throw error;
       }
       draw();
@@ -798,6 +911,8 @@ ctx.addEventListener("submit", (e) => {
         );
       cart = { ...cart, ...matched };
       for (const id of Object.keys(matched)) voiceQuantities.delete(id);
+      saveDraft();
+      ctx.querySelector("dialog").close();
       buyer();
       status(
         "Review the imported quantities." +
