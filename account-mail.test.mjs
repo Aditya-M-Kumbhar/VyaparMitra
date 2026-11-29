@@ -1,24 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DatabaseSync } from "node:sqlite";
+import { sqliteStore } from "./database.mjs";
 import { setupAccounts } from "./accounts.mjs";
 
 test("mail verification and recovery use expiring, single-use codes and invalidate sessions", async () => {
-  const db = new DatabaseSync(":memory:");
-  db.exec("CREATE TABLE shops (id TEXT PRIMARY KEY,state TEXT)");
-  const atomic = (fn) => {
-    db.exec("BEGIN");
-    try {
-      const value = fn();
-      db.exec("COMMIT");
-      return value;
-    } catch (e) {
-      db.exec("ROLLBACK");
-      throw e;
-    }
-  };
+  const db = sqliteStore(":memory:");
   const sent = [];
-  const accounts = setupAccounts(db, atomic, {
+  const accounts = setupAccounts(db, {
     env: { RESEND_API_KEY: "mock", MAIL_FROM: "shop@example.test" },
     send: async (url, opts) => {
       assert.equal(url, "https://api.resend.com/emails");
@@ -53,7 +41,7 @@ test("mail verification and recovery use expiring, single-use codes and invalida
   const lastCode = () => sent.at(-1).text.trim().split(/\s+/).at(-1);
   const code = lastCode();
   assert.match(code, /^[0-9a-f]{32}$/);
-  assert.notEqual(db.prepare("SELECT hash FROM email_tokens").get().hash, code);
+  assert.notEqual((await db.one("email_tokens", {})).hash, code);
   assert.deepEqual(await handle("login", user), { verificationRequired: true });
   assert.equal(sent.length, 1);
   await assert.rejects(handle("verify", { email: user.email, code: "wrong" }));
@@ -66,7 +54,11 @@ test("mail verification and recovery use expiring, single-use codes and invalida
   assert.equal(sent.length, 1);
   await handle("forgot", { email: user.email });
   const expired = lastCode();
-  db.prepare("UPDATE email_tokens SET expires=0,issued=0").run();
+  await db.update(
+    "email_tokens",
+    { purpose: "reset" },
+    { expires: 0, issued: 0 },
+  );
   await assert.rejects(
     handle("reset", {
       email: user.email,

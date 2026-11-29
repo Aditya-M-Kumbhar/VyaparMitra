@@ -3,11 +3,56 @@ services:
     build: .
     ports:
       - "3000:3000"
+    depends_on:
+      mongo-init:
+        condition: service_completed_successfully
     environment:
+      MONGODB_URI: ${MONGODB_URI:-mongodb://mongo:27017/vyaparsathi?replicaSet=rs0}
+      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
+      AZURE_SPEECH_KEY: ${AZURE_SPEECH_KEY:-}
+      AZURE_SPEECH_REGION: ${AZURE_SPEECH_REGION:-}
+      AZURE_LANGUAGE_KEY: ${AZURE_LANGUAGE_KEY:-}
+      AZURE_LANGUAGE_ENDPOINT: ${AZURE_LANGUAGE_ENDPOINT:-}
+      AZURE_TRANSLATOR_KEY: ${AZURE_TRANSLATOR_KEY:-}
+      AZURE_TRANSLATOR_REGION: ${AZURE_TRANSLATOR_REGION:-}
+      GROQ_MODEL: ${GROQ_MODEL:-}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       MAIL_FROM: ${MAIL_FROM:-}
     volumes:
       - counter-data:/app/data
+  mongo:
+    image: mongo:8.0
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "mongosh",
+          "--quiet",
+          "--eval",
+          "db.adminCommand('ping').ok || quit(1)",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  mongo-init:
+    image: mongo:8.0
+    depends_on:
+      mongo:
+        condition: service_healthy
+    entrypoint: ["mongosh", "--host", "mongo", "--quiet", "--eval"]
+    command:
+      - |
+        try { rs.status() } catch(e) {
+          if (e.code !== 94) throw e;
+          const result = rs.initiate({_id:"rs0",members:[{_id:0,host:"mongo:27017"}]});
+          if (!result.ok && result.code !== 23) throw new Error(result.errmsg);
+        }
+        for(let i=0;i<60;i++){if(db.hello().isWritablePrimary)quit(0);sleep(1000)}
+        quit(1)
 volumes:
   counter-data:
+  mongo-data:

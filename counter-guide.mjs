@@ -1,3 +1,4 @@
+import { runSpeech } from "./speech.mjs";
 const windows = new Map();
 const hour = 3600000;
 function allowance(client) {
@@ -55,7 +56,7 @@ export async function serveCounterGuide(req, res) {
           Authorization: "Bearer " + process.env.GROQ_API_KEY,
         },
         body: JSON.stringify({
-          model: "openai/gpt-oss-20b",
+          model: process.env.GROQ_MODEL?.trim() || "openai/gpt-oss-20b",
           reasoning_effort: "low",
           max_completion_tokens: 600,
           messages: [
@@ -89,6 +90,26 @@ export async function serveTranscription(req, res) {
     });
     res.end(JSON.stringify(value));
   };
+  const provider = req.headers["x-speech-provider"] || "groq";
+  if (provider !== "groq") {
+    if (!allowance("speech-" + req.socket.remoteAddress))
+      return send(429, { error: "Speech limit reached." });
+    try {
+      const bytes = await speechBody(req, 800044);
+      return send(
+        200,
+        await runSpeech("transcribe", {
+          bytes,
+          lang: req.headers["x-language"],
+          provider,
+        }),
+      );
+    } catch (e) {
+      return send(e.status || 503, {
+        error: e.status ? e.message : "Speech unavailable.",
+      });
+    }
+  }
   if (!process.env.GROQ_API_KEY)
     return send(503, { error: "Cloud dictation needs a configured Groq key." });
   const formats = {
@@ -130,4 +151,50 @@ export async function serveTranscription(req, res) {
   } catch {
     return send(503, { error: "Cloud dictation is unavailable." });
   }
+}
+export async function serveSynthesis(req, res) {
+  const sendError = (status, error) => {
+    res.writeHead(status, {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+    });
+    res.end(JSON.stringify({ error }));
+  };
+  if (!allowance("speech-" + req.socket.remoteAddress))
+    return sendError(429, "Speech limit reached.");
+  try {
+    const body = await speechBody(req, 10000);
+    let input;
+    try {
+      input = JSON.parse(body);
+    } catch {
+      return sendError(400, "Invalid speech request.");
+    }
+    const { audio, provider } = await runSpeech("synthesize", {
+      provider: input?.provider,
+      lang: input?.lang,
+      text: input?.text,
+    });
+    res.writeHead(200, {
+      "Content-Type": "audio/mpeg",
+      "Cache-Control": "no-store",
+      "X-Speech-Provider": provider,
+    });
+    res.end(audio);
+  } catch (e) {
+    sendError(e.status || 503, e.status ? e.message : "Speech unavailable.");
+  }
+}
+async function speechBody(req, limit) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit)
+      throw Object.assign(new Error("Speech input too large."), {
+        status: 413,
+      });
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
 }

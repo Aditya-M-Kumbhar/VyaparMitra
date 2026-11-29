@@ -5,13 +5,43 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { once } from "node:events";
+import { randomUUID } from "node:crypto";
+import { MongoClient } from "mongodb";
+
+function testDatabase(t) {
+  const testUri = process.env.MONGODB_TEST_URI;
+  if (!testUri) return "";
+  const database = "vyaparsathi_test_" + randomUUID().replaceAll("-", "");
+  const uri = testUri.replace(
+    /^(mongodb(?:\+srv)?:\/\/[^/?]+)(?:\/[^?]*)?/,
+    "$1/" + database,
+  );
+  if (uri === testUri) throw Error("Invalid MONGODB_TEST_URI");
+  t.after(async () => {
+    const client = new MongoClient(uri);
+    try {
+      await client.db(database).dropDatabase();
+    } finally {
+      await client.close();
+    }
+  });
+  return uri;
+}
 
 test("private workspaces, retailer pairing, bid revision, optimistic locking and immutable order", async (t) => {
+  const uri = testDatabase(t);
   const dir = await mkdtemp(path.join(tmpdir(), "vyapar-test-"));
   let proc, base;
   async function start() {
     proc = spawn(process.execPath, ["server.mjs"], {
-      env: { ...process.env, PORT: "0", DATA_DIR: dir },
+      env: {
+        ...process.env,
+        PORT: "0",
+        DATA_DIR: dir,
+        MONGODB_URI: uri,
+        REQUIRE_MONGODB: "0",
+        RESEND_API_KEY: "",
+      },
       stdio: ["ignore", "pipe", "inherit"],
     });
     const [log] = await once(proc.stdout, "data");
@@ -116,9 +146,17 @@ test("private workspaces, retailer pairing, bid revision, optimistic locking and
 });
 
 test("account roles, service-zone matching, password login and private offers", async (t) => {
+  const uri = testDatabase(t);
   const dir = await mkdtemp(path.join(tmpdir(), "vyapar-accounts-"));
   const proc = spawn(process.execPath, ["server.mjs"], {
-    env: { ...process.env, PORT: "0", DATA_DIR: dir },
+    env: {
+      ...process.env,
+      PORT: "0",
+      DATA_DIR: dir,
+      MONGODB_URI: uri,
+      REQUIRE_MONGODB: "0",
+      RESEND_API_KEY: "",
+    },
     stdio: ["ignore", "pipe", "inherit"],
   });
   t.after(async () => {

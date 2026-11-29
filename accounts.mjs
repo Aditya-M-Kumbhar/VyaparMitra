@@ -13,35 +13,17 @@ const key = () => randomBytes(32).toString("base64url");
 function check(ok, message, status = 400) {
   if (!ok) throw Object.assign(Error(message), { status });
 }
-export function setupAccounts(
-  db,
-  atomic,
-  { env = process.env, send = fetch } = {},
-) {
+export function setupAccounts(db, { env = process.env, send = fetch } = {}) {
   const mailEnabled = Boolean(
     env.RESEND_API_KEY?.trim() && env.MAIL_FROM?.trim(),
   );
-  db.exec(`CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,email TEXT UNIQUE,name TEXT,role TEXT,zone TEXT,salt TEXT,digest TEXT);
-  CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,account TEXT,expires INTEGER);`);
-  if (
-    !db
-      .prepare("PRAGMA table_info(accounts)")
-      .all()
-      .some((c) => c.name === "verified")
-  )
-    db.exec(
-      "ALTER TABLE accounts ADD COLUMN verified INTEGER NOT NULL DEFAULT 0",
-    );
-  db.exec(
-    "CREATE TABLE IF NOT EXISTS email_tokens(hash TEXT PRIMARY KEY,account TEXT,purpose TEXT,expires INTEGER,issued INTEGER)",
-  );
   async function sendCode(account, email, purpose, language) {
     const now = Date.now(),
-      issued = db
-        .prepare(
-          "SELECT issued FROM email_tokens WHERE account=? AND purpose=? ORDER BY issued DESC LIMIT 1",
-        )
-        .get(account.id, purpose);
+      issued = await db.one(
+        "email_tokens",
+        { account: account.id, purpose },
+        { issued: -1 },
+      );
     if (issued && now - issued.issued < 60000) return;
     const code = randomBytes(16).toString("hex"),
       signature = hash(code);
@@ -60,14 +42,14 @@ export function setupAccounts(
       mr: "१५ मिनिटांच्या आत हा कोड व्यापारसाथीमध्ये टाका.",
     };
     const lang = Object.hasOwn(subjects, language) ? language : "en";
-    db.prepare("DELETE FROM email_tokens WHERE expires<=?").run(now);
-    db.prepare("INSERT INTO email_tokens VALUES(?,?,?,?,?)").run(
-      signature,
-      account.id,
+    await db.remove("email_tokens", { expires: { $lte: now } });
+    await db.insert("email_tokens", {
+      hash: signature,
+      account: account.id,
       purpose,
-      now + 900000,
-      now,
-    );
+      expires: now + 900000,
+      issued: now,
+    });
     try {
       const response = await send("https://api.resend.com/emails", {
         method: "POST",
@@ -85,7 +67,7 @@ export function setupAccounts(
       });
       if (!response.ok) throw Error();
     } catch {
-      db.prepare("DELETE FROM email_tokens WHERE hash=?").run(signature);
+      await db.remove("email_tokens", { hash: signature });
       throw Object.assign(
         Error("Email delivery is unavailable. Please try again."),
         { status: 503 },
@@ -111,22 +93,31 @@ export function setupAccounts(
         (secure ? "; Secure" : ""),
     );
   }
-  function current(req) {
-    return db
-      .prepare(
-        "SELECT a.id,a.name,a.role,a.zone FROM sessions s JOIN accounts a ON a.id=s.account WHERE s.hash=? AND s.expires>? AND (?=0 OR a.verified=1)",
-      )
-      .get(hash(cookie(req)), Date.now(), Number(mailEnabled));
+  async function current(req) {
+    const session = await db.one("sessions", {
+      hash: hash(cookie(req)),
+      expires: { $gt: Date.now() },
+    });
+    if (!session) return null;
+    const account = await db.one("accounts", { id: session.account });
+    if (
+      !account ||
+      (session.credential && session.credential !== hash(account.digest)) ||
+      (mailEnabled && !account.verified)
+    )
+      return null;
+    const { id, name, role, zone } = account;
+    return { id, name, role, zone };
   }
   async function handle(endpoint, req, res, a) {
     if (endpoint === "mail-settings") return { enabled: mailEnabled };
     if (endpoint === "me") {
-      const account = current(req);
+      const account = await current(req);
       check(account, "Sign in to your workspace.", 401);
       return { account };
     }
     if (endpoint === "logout") {
-      db.prepare("DELETE FROM sessions WHERE hash=?").run(hash(cookie(req)));
+      await db.remove("sessions", { hash: hash(cookie(req)) });
       sessionHeader(req, res, "", 0);
       return { ok: true };
     }
@@ -152,7 +143,7 @@ export function setupAccounts(
       email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email),
       "Enter a valid email address.",
     );
-    let account = db.prepare("SELECT * FROM accounts WHERE email=?").get(email);
+    let account = await db.one("accounts", { email });
     if (["forgot", "verify", "reset"].includes(endpoint))
       check(mailEnabled, "Account email is unavailable.", 503);
     if (endpoint === "forgot") {
@@ -163,12 +154,13 @@ export function setupAccounts(
       const purpose = endpoint === "verify" ? "verify" : "reset";
       const signature = hash(String(a.code || "").trim());
       const valid = () =>
-        db
-          .prepare(
-            "SELECT 1 FROM email_tokens WHERE hash=? AND account=? AND purpose=? AND expires>?",
-          )
-          .get(signature, account?.id || "", purpose, Date.now());
-      check(valid(), "Code expired or incorrect.");
+        db.one("email_tokens", {
+          hash: signature,
+          account: account?.id || "",
+          purpose,
+          expires: { $gt: Date.now() },
+        });
+      check(await valid(), "Code expired or incorrect.");
       let salt, digest;
       if (purpose === "reset") {
         check(
@@ -180,20 +172,17 @@ export function setupAccounts(
         salt = key();
         digest = await derive(a.password, salt, 64);
       }
-      atomic(() => {
-        check(valid(), "Code expired or incorrect.");
-        db.prepare(
-          "DELETE FROM email_tokens WHERE account=? AND purpose=?",
-        ).run(account.id, purpose);
+      await db.atomic(async () => {
+        check(await valid(), "Code expired or incorrect.");
+        await db.remove("email_tokens", { account: account.id, purpose });
         if (purpose === "reset") {
-          db.prepare(
-            "UPDATE accounts SET salt=?,digest=?,verified=1 WHERE id=?",
-          ).run(salt, digest.toString("hex"), account.id);
-          db.prepare("DELETE FROM sessions WHERE account=?").run(account.id);
-        } else
-          db.prepare("UPDATE accounts SET verified=1 WHERE id=?").run(
-            account.id,
+          await db.update(
+            "accounts",
+            { id: account.id },
+            { salt, digest: digest.toString("hex"), verified: 1 },
           );
+          await db.remove("sessions", { account: account.id });
+        } else await db.update("accounts", { id: account.id }, { verified: 1 });
       });
       return { ok: true };
     }
@@ -217,37 +206,39 @@ export function setupAccounts(
         "Enter a shop name of 2–80 characters.",
       );
       account = { id: randomUUID(), name, role: a.role, zone: a.zone };
-      atomic(() => {
-        check(
-          !db.prepare("SELECT 1 FROM accounts WHERE email=?").get(email),
-          "This email already has an account.",
-          409,
-        );
-        db.prepare(
-          "INSERT INTO accounts (id,email,name,role,zone,salt,digest) VALUES(?,?,?,?,?,?,?)",
-        ).run(
-          account.id,
-          email,
-          name,
-          a.role,
-          a.zone,
-          salt,
-          digest.toString("hex"),
-        );
-        db.prepare("INSERT INTO shops VALUES(?,?)").run(
-          account.id,
-          JSON.stringify({
-            version: 0,
-            demo: false,
-            timezone: "Asia/Kolkata",
-            draft: [],
-            memory: {},
-            request: null,
-            bids: [],
-            orders: [],
-          }),
-        );
-      });
+      try {
+        await db.atomic(async () => {
+          check(
+            !(await db.one("accounts", { email })),
+            "This email already has an account.",
+            409,
+          );
+          await db.insert("accounts", {
+            ...account,
+            email,
+            salt,
+            digest: digest.toString("hex"),
+            verified: 0,
+          });
+          await db.insert("shops", {
+            id: account.id,
+            state: {
+              version: 0,
+              demo: false,
+              timezone: "Asia/Kolkata",
+              draft: [],
+              memory: {},
+              request: null,
+              bids: [],
+              orders: [],
+            },
+          });
+        });
+      } catch (e) {
+        if (e.code === 11000)
+          check(false, "This email already has an account.", 409);
+        throw e;
+      }
     } else
       check(
         account && timingSafeEqual(digest, Buffer.from(account.digest, "hex")),
@@ -258,20 +249,24 @@ export function setupAccounts(
       await sendCode(account, email, "verify", a.lang);
       return { verificationRequired: true };
     }
-    if (endpoint === "login")
-      check(
-        db.prepare("SELECT digest FROM accounts WHERE id=?").get(account.id)
-          ?.digest === account.digest,
-        "Password changed. Sign in again.",
-        401,
-      );
     const token = key(),
       seconds = 86400 * 7;
-    db.prepare("INSERT INTO sessions VALUES(?,?,?)").run(
-      hash(token),
-      account.id,
-      Date.now() + seconds * 1000,
-    );
+    await db.atomic(async () => {
+      if (endpoint === "login") {
+        const latest = await db.one("accounts", { id: account.id });
+        check(
+          latest.digest === account.digest,
+          "Password changed. Sign in again.",
+          401,
+        );
+      }
+      await db.insert("sessions", {
+        hash: hash(token),
+        account: account.id,
+        expires: Date.now() + seconds * 1000,
+        credential: hash(digest.toString("hex")),
+      });
+    });
     sessionHeader(req, res, token, seconds);
     return {
       account: {
@@ -282,13 +277,18 @@ export function setupAccounts(
       },
     };
   }
-  function eligible(account) {
-    return db
-      .prepare(
-        "SELECT a.id,a.name,s.state FROM accounts a JOIN shops s ON a.id=s.id WHERE a.role='retailer' AND a.zone=? ORDER BY a.id",
-      )
-      .all(account.zone)
-      .map((r) => ({ ...r, state: JSON.parse(r.state) }));
+  async function eligible(account) {
+    const retailers = await db.all("accounts", {
+      role: "retailer",
+      zone: account.zone,
+    });
+    retailers.sort((a, b) => a.id.localeCompare(b.id));
+    const rows = [];
+    for (const { id, name } of retailers) {
+      const shop = await db.one("shops", { id });
+      if (shop) rows.push({ id, name, state: shop.state });
+    }
+    return rows;
   }
   return { handle, current, eligible };
 }

@@ -1,34 +1,39 @@
 # VyaparSathi
 
-VyaparSathi is a buying counter for kirana retailers and their suppliers. Its English, Hindi and Marathi setup asks for a role and first task, then walks the user through a practice order. The counter remembers these device preferences. The **Try the demo** button at the top right opens an isolated practice workspace. **Open my counter** enters the account flow.
+A buying counter for kirana retailers and suppliers, with an interactive setup in English, Hindi and Marathi. **Try the demo** opens a private practice workspace. **Open my counter** opens the account workflow.
 
-## Run
+## Run locally
 
-Use Node 24. Run `npm start`, then visit http://localhost:3000. Run `npm test` for the backend integration tests. Alternatively, run `docker compose up --build`. Compose persists SQLite in a named volume. The checked-in environment example contains configuration names only.
+Use Node 24. Run npm ci and npm start, then open http://localhost:3000. Direct startup uses SQLite when MONGODB_URI is blank. Docker Compose starts the app and a single-member MongoDB replica set with a named volume and no public database port.
 
-## Use two real accounts
+To exercise a real transaction, register a retailer and a supplier in the same Pune service zone using separate browser profiles. Publish a retailer request, quote from the supplier account, then review and accept from the retailer account. Both parties can open the agreed order.
 
-Register a retailer and a supplier in the same Pune service zone in separate browser profiles. Add a catalogue pack as the retailer, review the list and publish the request. Open the supplier account, select the request, and quote a quantity, delivered price and arrival time. Return to the retailer, refresh the offers, review the bid and accept it. Each party can open its copy of the agreed order. Real accounts have fixed roles and see actual submissions. Seeded supplier offers are available through the demo.
+## Configure providers
 
-The product tour runs locally without changing commercial records. Each slide supports reading aloud where the browser provides a voice. The AI guide answers product questions. Signed-in users can opt into cloud dictation and edit the result before submitting. Audio is sent to Groq when the cloud microphone is used. The server forwards the recording in memory. The browser microphone option uses the browser's own speech provider.
+Set credentials in the ignored local .env or the hosted service's secret settings. Restart the application after changes. Signed-in users can open **More speech and language tools** at the counter.
 
-## Optional provider configuration
-
-Set secrets in the ignored local `.env` or the deployment's secret manager and restart the server. The Docker image and Git repository exclude local secrets.
-
-| Variable | Use |
+| Setting | Purpose |
 | --- | --- |
-| GROQ_API_KEY | Powers product Q&A with openai/gpt-oss-20b and signed-in cloud dictation with whisper-large-v3-turbo. The built-in walkthrough, typed orders and browser speech work without it. |
-| RESEND_API_KEY | Transactional email for verification and password recovery. |
-| MAIL_FROM | Sending address on a domain verified in Resend. |
-| PORT, HOST, DATA_DIR | HTTP listener and SQLite directory. |
+| MONGODB_URI | MongoDB Atlas or replica-set URI, including the database name. |
+| REQUIRE_MONGODB | Set to 1 to require MongoDB for hosted deployment. |
+| SARVAM_API_KEY | Default hosted dictation with Saaras v3 and speech playback with Bulbul v3. |
+| AZURE_SPEECH_KEY, AZURE_SPEECH_REGION | Azure dictation and playback. Select Azure directly or permit fallback from Sarvam. |
+| AZURE_LANGUAGE_KEY, AZURE_LANGUAGE_ENDPOINT | On-request language detection using the HTTPS endpoint shown for the Azure AI Language resource. |
+| AZURE_TRANSLATOR_KEY, AZURE_TRANSLATOR_REGION | Optional English translation for review. Region can be blank for a global Translator resource. |
+| GROQ_API_KEY, GROQ_MODEL | Optional guide Q&A and Groq dictation. The default help model is openai/gpt-oss-20b. |
+| RESEND_API_KEY, MAIL_FROM | Account verification and recovery. Use a sender address from a verified domain. |
+| PORT, HOST, DATA_DIR | Listener settings and local SQLite data directory. |
 
-Free accounts have provider-specific limits. Check [Groq limits](https://console.groq.com/docs/rate-limits) and [Resend pricing](https://resend.com/pricing) before a pilot.
+The selected speech service receives the recording or read-aloud text after the user initiates the action. Transcripts stay editable before submission. Azure text review shows the original and any suggested translation before applying edits. The keyboard and browser microphone can work independently of cloud credentials.
 
-## Deployment and verification
+## Move data from SQLite to MongoDB
 
-Serve the Node application behind HTTPS, mount a persistent directory for DATA_DIR and configure database backups. The free example in render.yaml uses ephemeral storage and is suitable for temporary previews. Registering real customers on ephemeral storage risks losing accounts and orders. The implementation assumes a single writable SQLite instance. The catalogue currently contains six packs, and supplier matching covers three Pune zones.
+Stop the old instance and back up its SQLite files. Set MONGODB_URI to an empty replica-set database and run npm run migrate:sqlite -- .data/vyapar.sqlite. The import opens the source read-only, rejects a populated destination, and uses one transaction. Use a separately tested batch migration if the source is too large for one transaction. Check accounts, shop vocabulary and orders before switching traffic.
 
-API tests cover separate accounts and roles, service-zone matching, private competing bids, revisions, acceptance, sandbox isolation, device pairing and persistence after restart. Browser checks exercised Marathi onboarding at 390px and 1280px, English account signup with a personalized first page, and Hindi and Marathi buying workflows. Paid or external provider calls, real microphone audio, physical-device installation and a public HTTPS deployment require separate verification.
+## Deploy and verify
 
-The [original demonstration](docs/demo.webm) records an earlier version of the sandbox. The current interactive tour is available directly from the storefront.
+The Render Blueprint requires MONGODB_URI. Deploy behind HTTPS, configure MongoDB network access, and check backups before accepting customer data. Atlas Free is a development tier. See the [Atlas setup guide](https://www.mongodb.com/docs/atlas/tutorial/deploy-free-tier-cluster/).
+
+Run npm test for the automated suite. Set MONGODB_TEST_URI to a local replica set or dedicated test cluster to repeat the API tests with temporary MongoDB databases. Provider tests use mocked responses. Live cloud speech, email and public deployment need separate verification with configured resources.
+
+[Original sandbox demonstration](docs/demo.webm)

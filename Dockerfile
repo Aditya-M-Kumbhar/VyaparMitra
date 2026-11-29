@@ -3,7 +3,7 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev
 COPY public ./public
-COPY server.mjs accounts.mjs counter-guide.mjs ./
+COPY server.mjs database.mjs accounts.mjs counter-guide.mjs speech.mjs azure-language.mjs ./
 FROM node:24-alpine
 WORKDIR /app
 COPY --from=source /app .

@@ -7,5 +7,7 @@ services:
     envVars:
       - key: HOST
         value: 0.0.0.0
-      - key: DATA_DIR
-        value: /tmp/vyaparsathi
+      - key: REQUIRE_MONGODB
+        value: "1"
+      - key: MONGODB_URI
+        sync: false

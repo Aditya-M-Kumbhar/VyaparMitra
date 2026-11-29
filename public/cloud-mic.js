@@ -1,4 +1,9 @@
-export async function cloudMicrophone(lang, onText, onStatus) {
+export async function cloudMicrophone(
+  lang,
+  onText,
+  onStatus,
+  provider = "groq",
+) {
   const messages = {
     en: [
       "Recording · tap again to finish",
@@ -36,16 +41,26 @@ export async function cloudMicrophone(lang, onText, onStatus) {
       if (cancelled) return;
       onStatus(messages[1]);
       try {
+        const recording = new Blob(chunks, { type: recorder.mimeType });
+        const audio =
+          provider === "groq"
+            ? recording
+            : await (await import("./pcm-recorder.js")).pcmRecording(recording);
+        if (cancelled) return;
         const r = await fetch("/api/transcribe", {
           method: "POST",
-          headers: { "Content-Type": recorder.mimeType, "X-Language": lang },
-          body: new Blob(chunks, { type: recorder.mimeType }),
+          headers: {
+            "Content-Type": audio.type,
+            "X-Language": lang,
+            "X-Speech-Provider": provider,
+          },
+          body: audio,
         });
         if (!r.ok) throw Error();
-        const { text } = await r.json();
+        const { text, provider: used } = await r.json();
         if (!cancelled) {
           onText(text);
-          onStatus(messages[2]);
+          onStatus(messages[2] + (used ? " · " + used : ""));
         }
       } catch {
         if (!cancelled) onStatus(messages[3]);

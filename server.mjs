@@ -1,6 +1,7 @@
 import { setupAccounts } from "./accounts.mjs";
 import http from "node:http";
-import { DatabaseSync } from "node:sqlite";
+import { mongoStore, sqliteStore } from "./database.mjs";
+import { speechProviders } from "./speech.mjs";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -8,13 +9,13 @@ import { fileURLToPath } from "node:url";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const store = process.env.DATA_DIR || path.join(root, ".data");
-mkdirSync(store, { recursive: true });
-const db = new DatabaseSync(path.join(store, "vyapar.sqlite"));
-db.exec(`PRAGMA journal_mode=WAL;
-CREATE TABLE IF NOT EXISTS shops (id TEXT PRIMARY KEY, state TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, shop TEXT, scope TEXT);
-CREATE TABLE IF NOT EXISTS invites (hash TEXT PRIMARY KEY, shop TEXT, expires INTEGER);
-CREATE TABLE IF NOT EXISTS receipts (shop TEXT, key TEXT, hash TEXT, PRIMARY KEY(shop,key));`);
+const uri = process.env.MONGODB_URI?.trim();
+if (!uri && process.env.REQUIRE_MONGODB === "1")
+  throw Error("Set MONGODB_URI for this deployment.");
+if (!uri) mkdirSync(store, { recursive: true });
+const db = uri
+  ? await mongoStore(uri)
+  : sqliteStore(path.join(store, "vyapar.sqlite"));
 
 const catalog = [
   ["good-day", "Britannia Good Day", "Butter biscuits · ₹10 pack"],
@@ -36,9 +37,9 @@ function check(ok, message, status = 400) {
 function time(value) {
   return typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 }
-function tokenFor(shop, scope) {
+async function tokenFor(shop, scope) {
   const token = secret();
-  db.prepare("INSERT INTO tokens VALUES(?,?,?)").run(hash(token), shop, scope);
+  await db.insert("tokens", { hash: hash(token), shop, scope });
   return token;
 }
 function view(s, role, supplierId = persona) {
@@ -60,8 +61,17 @@ function view(s, role, supplierId = persona) {
 }
 function act(s, a, role, supplierId = persona, supplier = persona) {
   if (a.type === "bid")
-    check(role === "supplier", "A supplier account is required to send a quote.", 403);
-  else check(role === "retailer", "A retailer account is required for this action.", 403);
+    check(
+      role === "supplier",
+      "A supplier account is required to send a quote.",
+      403,
+    );
+  else
+    check(
+      role === "retailer",
+      "A retailer account is required for this action.",
+      403,
+    );
   const validProduct = catalog.some((p) => p.id === a.productId);
   const open = s.request?.status === "open";
   switch (a.type) {
@@ -245,18 +255,7 @@ async function body(req) {
     check(false, "Expected a JSON object.");
   }
 }
-function atomic(fn) {
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const value = fn();
-    db.exec("COMMIT");
-    return value;
-  } catch (e) {
-    db.exec("ROLLBACK");
-    throw e;
-  }
-}
-const accounts = setupAccounts(db, atomic);
+const accounts = setupAccounts(db);
 const server = http.createServer(async (req, res) => {
   const json = (status, value) => {
     res.writeHead(status, {
@@ -273,10 +272,13 @@ const server = http.createServer(async (req, res) => {
         languages: ["en-IN", "hi-IN", "mr-IN"],
         speechInput: "browser-when-supported",
         speechOutput: "browser-when-supported",
-        cloudProviders: [],
+        speechProviders: speechProviders(),
+        languageReview: Boolean(
+          process.env.AZURE_LANGUAGE_KEY && process.env.AZURE_LANGUAGE_ENDPOINT,
+        ),
       });
     if (req.method === "GET" && url.pathname === "/health")
-      return json(200, { status: "ok" });
+      return json(200, { status: "ok", storage: db.kind });
     if (!url.pathname.startsWith("/api/")) {
       check(["GET", "HEAD"].includes(req.method), "Unsupported method.", 405);
       const base = path.resolve(root, "public");
@@ -336,9 +338,27 @@ const server = http.createServer(async (req, res) => {
       return await serveCounterGuide(req, res);
     }
     if (post && url.pathname === "/api/transcribe") {
-      check(accounts.current(req), "Sign in before recording.", 401);
+      check(await accounts.current(req), "Sign in before recording.", 401);
       const { serveTranscription } = await import("./counter-guide.mjs");
       return await serveTranscription(req, res);
+    }
+    if (post && url.pathname === "/api/synthesize") {
+      check(
+        await accounts.current(req),
+        "Sign in before using cloud speech.",
+        401,
+      );
+      const { serveSynthesis } = await import("./counter-guide.mjs");
+      return await serveSynthesis(req, res);
+    }
+    if (post && url.pathname === "/api/understand-language") {
+      check(
+        await accounts.current(req),
+        "Sign in before language review.",
+        401,
+      );
+      const { serveLanguage } = await import("./azure-language.mjs");
+      return await serveLanguage(req, res);
     }
     const a = post ? await body(req) : {};
     const endpoint = url.pathname.slice(5);
@@ -364,42 +384,42 @@ const server = http.createServer(async (req, res) => {
         };
       return json(
         201,
-        atomic(() => {
-          db.prepare("INSERT INTO shops VALUES(?,?)").run(
-            id,
-            JSON.stringify(s),
-          );
-          return { token: tokenFor(id, "demo"), state: view(s, "retailer") };
+        await db.atomic(async () => {
+          await db.insert("shops", { id, state: s });
+          return {
+            token: await tokenFor(id, "demo"),
+            state: view(s, "retailer"),
+          };
         }),
       );
     }
     if (post && url.pathname === "/api/join")
       return json(
         200,
-        atomic(() => {
-          const key = hash(String(a.invite || "")),
-            i = db
-              .prepare("SELECT * FROM invites WHERE hash=? AND expires>?")
-              .get(key, Date.now());
-          check(i, "This invitation has expired or was already used.", 403);
-          db.prepare("DELETE FROM invites WHERE hash=?").run(key);
+        await db.atomic(async () => {
+          const key = hash(String(a.invite || ""));
+          const invite = await db.one("invites", {
+            hash: key,
+            expires: { $gt: Date.now() },
+          });
+          check(
+            invite,
+            "This invitation has expired or was already used.",
+            403,
+          );
+          await db.remove("invites", { hash: key });
+          const { state } = await db.one("shops", { id: invite.shop });
           return {
-            token: tokenFor(i.shop, "retailer"),
-            state: view(
-              JSON.parse(
-                db.prepare("SELECT state FROM shops WHERE id=?").get(i.shop)
-                  .state,
-              ),
-              "retailer",
-            ),
+            token: await tokenFor(invite.shop, "retailer"),
+            state: view(state, "retailer"),
           };
         }),
       );
     const bearer = (req.headers.authorization || "").replace(/^Bearer\s*/, "");
-    const account = bearer ? null : accounts.current(req);
+    const account = bearer ? null : await accounts.current(req);
     let actor = account
       ? { shop: account.id, scope: account.role }
-      : db.prepare("SELECT * FROM tokens WHERE hash=?").get(hash(bearer));
+      : await db.one("tokens", { hash: hash(bearer) });
     check(actor, "Open your workspace first.", 401);
     const role = req.headers["x-role"] || account?.role || "retailer";
     check(
@@ -410,7 +430,7 @@ const server = http.createServer(async (req, res) => {
     );
     let rows = [];
     if (account?.role === "supplier") {
-      rows = accounts.eligible(account);
+      rows = await accounts.eligible(account);
       const wanted = post ? a.requestId : url.searchParams.get("requestId");
       const selected = wanted
         ? rows.find(
@@ -451,17 +471,15 @@ const server = http.createServer(async (req, res) => {
       check(!account, "Sign in on your other device to use this account.", 403);
       check(role === "retailer", "Use the retailer workspace.", 403);
       const invite = secret();
-      db.prepare("INSERT INTO invites VALUES(?,?,?)").run(
-        hash(invite),
-        actor.shop,
-        Date.now() + 300000,
-      );
+      await db.insert("invites", {
+        hash: hash(invite),
+        shop: actor.shop,
+        expires: Date.now() + 300000,
+      });
       return json(201, { invite, expiresIn: 300 });
     }
-    const outcome = atomic(() => {
-      const s = JSON.parse(
-        db.prepare("SELECT state FROM shops WHERE id=?").get(actor.shop).state,
-      );
+    const outcome = await db.atomic(async () => {
+      const { state: s } = await db.one("shops", { id: actor.shop });
       if (post && url.pathname === "/api/action") {
         const key = a.actionId || req.headers["idempotency-key"];
         const digest = hash(JSON.stringify([account?.id || role, a]));
@@ -470,9 +488,7 @@ const server = http.createServer(async (req, res) => {
             typeof key === "string" && key.length <= 128,
             "Invalid action ID.",
           );
-          const old = db
-            .prepare("SELECT hash FROM receipts WHERE shop=? AND key=?")
-            .get(actor.shop, key);
+          const old = await db.one("receipts", { shop: actor.shop, key });
           if (old) {
             check(old.hash === digest, "Action ID reused.", 409);
             return visible(s);
@@ -484,16 +500,9 @@ const server = http.createServer(async (req, res) => {
           409,
         );
         act(s, a, role, account?.id, account?.name);
-        db.prepare("UPDATE shops SET state=? WHERE id=?").run(
-          JSON.stringify(s),
-          actor.shop,
-        );
+        await db.update("shops", { id: actor.shop }, { state: s });
         if (key)
-          db.prepare("INSERT INTO receipts VALUES(?,?,?)").run(
-            actor.shop,
-            key,
-            digest,
-          );
+          await db.insert("receipts", { shop: actor.shop, key, hash: digest });
       } else
         check(
           req.method === "GET" && url.pathname === "/api/state",

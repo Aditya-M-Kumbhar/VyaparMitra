@@ -5,6 +5,10 @@ let role,
   activeRequest,
   stopCloud,
   cloudGeneration = 0,
+  speechRoute = "sarvam",
+  configuredSpeech = {},
+  playback,
+  speechRequest,
   state,
   token,
   page,
@@ -151,6 +155,20 @@ export async function openWorkspace(
     if (accountMode) {
       token = null;
       state = await api("state");
+      try {
+        const caps = await api("capabilities");
+        configuredSpeech = {
+          ...caps.speechProviders,
+          languageReview: caps.languageReview,
+        };
+      } catch {
+        configuredSpeech = {};
+      }
+      speechRoute = configuredSpeech.sarvam
+        ? "sarvam"
+        : configuredSpeech.azure
+          ? "azure"
+          : "sarvam";
     } else if (invite) {
       const joined = await api("join", { invite });
       token = joined.token;
@@ -168,6 +186,11 @@ export async function openWorkspace(
     a.addEventListener(
       "change",
       (e) => {
+        if (e.target.id === "speech-route") {
+          endCloud();
+          speechRoute = e.target.value;
+          return;
+        }
         if (e.target.id === "active-request") {
           guard(async () => {
             activeRequest = e.target.value;
@@ -293,6 +316,86 @@ function draw(message = "") {
       "क्लाउड लेखन तुमचे रेकॉर्डिंग Groq कडे पाठवते. थांबवण्यासाठी आणि मजकूर तपासण्यासाठी पुन्हा दाबा.",
     );
     $("#voice-status").after(privacy);
+    const tools = document.createElement("details");
+    const routeLabel = local("Speech provider", "वाणी सेवा", "वाणी सेवा");
+    tools.innerHTML =
+      "<summary>" +
+      local(
+        "More speech and language tools",
+        "अन्य वाणी और भाषा साधन",
+        "इतर वाणी आणि भाषा साधने",
+      ) +
+      '</summary><label for="speech-route">' +
+      routeLabel +
+      '</label><select id="speech-route"></select>';
+    tools.open = Boolean(
+      configuredSpeech.sarvam ||
+      configuredSpeech.azure ||
+      configuredSpeech.languageReview,
+    );
+    const select = tools.querySelector("select");
+    const available = Boolean(
+      configuredSpeech.sarvam || configuredSpeech.azure,
+    );
+    for (const [value, label, enabled] of [
+      ["sarvam", "Sarvam", configuredSpeech.sarvam],
+      ["azure", "Azure Speech", configuredSpeech.azure],
+      [
+        "sarvam-azure",
+        local(
+          "Sarvam, then Azure on failure",
+          "पहले Sarvam, विफल होने पर Azure",
+          "आधी Sarvam, अडचण आल्यास Azure",
+        ),
+        configuredSpeech.sarvam && configuredSpeech.azure,
+      ],
+    ]) {
+      const opt = new Option(
+        label +
+          (enabled
+            ? ""
+            : local(" · unavailable", " · अनुपलब्ध", " · उपलब्ध नाही")),
+        value,
+      );
+      opt.disabled = !enabled;
+      opt.selected = value === speechRoute;
+      select.add(opt);
+    }
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    actions.innerHTML =
+      btn(
+        local(
+          "Record with selected service",
+          "चुनी सेवा से रिकॉर्ड करें",
+          "निवडलेल्या सेवेने रेकॉर्ड करा",
+        ),
+        "provider-record",
+      ) +
+      btn(
+        local("Read typed text aloud", "लिखा पाठ सुनें", "लिहिलेला मजकूर ऐका"),
+        "provider-read",
+      ) +
+      btn(
+        local(
+          "Detect / translate with Azure",
+          "Azure से भाषा पहचानें / अनुवाद करें",
+          "Azure ने भाषा ओळखा / भाषांतर करा",
+        ),
+        "language-review",
+      );
+    actions.querySelector("[data-do=language-review]").disabled =
+      !configuredSpeech.languageReview;
+    actions.querySelector("[data-do=provider-record]").disabled = !available;
+    actions.querySelector("[data-do=provider-read]").disabled = !available;
+    const policy = document.createElement("small");
+    policy.textContent = local(
+      "Record shares audio with the selected service. Read aloud shares the text in the command box. Selecting both services allows retry through Azure. Azure language review sends the typed text to Azure.",
+      "रिकॉर्ड करने पर ऑडियो चुनी सेवा को जाता है। सुनने पर लिखे निर्देश भेजे जाते हैं। दोनों सेवाएँ चुनने पर दोबारा प्रयास Azure से होता है। भाषा जाँचने पर लिखा पाठ Azure को जाता है।",
+      "रेकॉर्ड केल्यास आवाज निवडलेल्या सेवेकडे जातो. ऐकण्यासाठी लिहिलेली सूचना पाठवली जाते. दोन्ही सेवा निवडल्यास पुन्हा प्रयत्न Azure मार्फत होतो. भाषा तपासण्यासाठी लिहिलेला मजकूर Azure कडे जातो.",
+    );
+    tools.append(policy, actions);
+    privacy.after(tools);
   }
   if (state.demo === false) {
     const stamp = $(".ws header .stamp");
@@ -621,12 +724,71 @@ function teach(n, p) {
 }
 function endCloud() {
   cloudGeneration++;
+  speechRequest?.abort();
+  speechRequest = null;
+  playback?.pause();
+  if (playback?.src) URL.revokeObjectURL(playback.src);
+  playback = null;
   const stop = stopCloud;
   stopCloud = null;
   stop?.(true);
 }
 async function handle(a, v) {
-  if (a === "cloud" && accountMode) {
+  if (a === "language-review" && accountMode) {
+    const { reviewLanguage } = await import("./language-review.js");
+    return reviewLanguage($("#command"), lang, note);
+  }
+  if (a === "provider-read" && accountMode) {
+    const text = $("#command").value.trim();
+    if (!text)
+      return note(
+        local(
+          "Type the text you want to hear first.",
+          "पहले सुनने के लिए पाठ लिखें।",
+          "आधी ऐकण्यासाठी मजकूर लिहा.",
+        ),
+      );
+    endCloud();
+    const abort = new AbortController();
+    speechRequest = abort;
+    const request = async () => {
+      try {
+        const response = await fetch("/api/synthesize", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ provider: speechRoute, lang, text }),
+          signal: abort.signal,
+        });
+        if (!response.ok) throw Error();
+        const audio = await response.blob();
+        if (abort.signal.aborted) return;
+        playback = new Audio(URL.createObjectURL(audio));
+        const current = playback;
+        current.onended = () => {
+          URL.revokeObjectURL(current.src);
+          if (playback === current) playback = null;
+        };
+        await current.play();
+        note(
+          local("Reading aloud", "पढ़ रहे हैं", "वाचत आहे") +
+            " · " +
+            response.headers.get("X-Speech-Provider"),
+        );
+      } catch {
+        if (!abort.signal.aborted)
+          note(
+            local(
+              "Speech playback unavailable.",
+              "आवाज़ अभी उपलब्ध नहीं है।",
+              "आवाज सध्या उपलब्ध नाही.",
+            ),
+          );
+      }
+    };
+    void request();
+    return;
+  }
+  if ((a === "cloud" || a === "provider-record") && accountMode) {
     if (stopCloud) {
       const stop = stopCloud;
       stopCloud = null;
@@ -651,6 +813,7 @@ async function handle(a, v) {
         if (session === cloudGeneration && $("#voice-status"))
           $("#voice-status").textContent = translate(message, lang);
       },
+      a === "cloud" ? "groq" : speechRoute,
     );
     return;
   }
