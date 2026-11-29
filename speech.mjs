@@ -48,7 +48,7 @@ async function service(provider, mode, input, env, request) {
         new Blob([input.bytes], { type: "audio/wav" }),
         "counter.wav",
       );
-      form.append("model", "saaras:v3");
+      form.append("model", "saaras:v4");
       form.append("mode", "transcribe");
       form.append("language_code", language);
       const r = await send(

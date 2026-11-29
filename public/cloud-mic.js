@@ -3,6 +3,7 @@ export async function cloudMicrophone(
   onText,
   onStatus,
   provider = "groq",
+  { endpoint = "/api/transcribe", onDone = () => {} } = {},
 ) {
   const messages = {
     en: [
@@ -28,6 +29,7 @@ export async function cloudMicrophone(
     throw Error(messages[3]);
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   const chunks = [];
+  const upload = new AbortController();
   let recorder,
     timer,
     cancelled = false;
@@ -47,7 +49,7 @@ export async function cloudMicrophone(
             ? recording
             : await (await import("./pcm-recorder.js")).pcmRecording(recording);
         if (cancelled) return;
-        const r = await fetch("/api/transcribe", {
+        const r = await fetch(endpoint, {
           method: "POST",
           headers: {
             "Content-Type": audio.type,
@@ -55,6 +57,7 @@ export async function cloudMicrophone(
             "X-Speech-Provider": provider,
           },
           body: audio,
+          signal: upload.signal,
         });
         if (!r.ok) throw Error();
         const { text, provider: used } = await r.json();
@@ -64,6 +67,8 @@ export async function cloudMicrophone(
         }
       } catch {
         if (!cancelled) onStatus(messages[3]);
+      } finally {
+        if (!cancelled) onDone();
       }
     };
     recorder.start();
@@ -76,7 +81,8 @@ export async function cloudMicrophone(
     throw e;
   }
   return (cancel = false) => {
-    cancelled = cancel;
+    cancelled ||= cancel;
+    if (cancel) upload.abort();
     if (recorder.state === "recording") recorder.stop();
   };
 }

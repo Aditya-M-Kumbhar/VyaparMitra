@@ -82,7 +82,11 @@ export async function serveCounterGuide(req, res) {
     return send(503, { error: "guide_busy" });
   }
 }
-export async function serveTranscription(req, res) {
+export async function serveTranscription(
+  req,
+  res,
+  provider = req.headers["x-speech-provider"] || "groq",
+) {
   const send = (status, value) => {
     res.writeHead(status, {
       "Content-Type": "application/json",
@@ -90,7 +94,6 @@ export async function serveTranscription(req, res) {
     });
     res.end(JSON.stringify(value));
   };
-  const provider = req.headers["x-speech-provider"] || "groq";
   if (provider !== "groq") {
     if (!allowance("speech-" + req.socket.remoteAddress))
       return send(429, { error: "Speech limit reached." });

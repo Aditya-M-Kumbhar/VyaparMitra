@@ -18,6 +18,7 @@ const proc = spawn(process.execPath, ["server.mjs"], {
     REQUIRE_MONGODB: "0",
     GROQ_API_KEY: "",
     AZURE_TRANSLATOR_KEY: "",
+    SARVAM_API_KEY: "browser-test-only",
   },
   stdio: ["ignore", "pipe", "inherit"],
 });
@@ -31,9 +32,13 @@ try {
   ]);
   const base = "http://127.0.0.1:" + line.toString().trim().split(" ").at(-1);
   const dev = process.env.BROWSER_EXECUTABLE;
-  browser = await chromium.launch(
-    dev ? { executablePath: dev } : { channel: "msedge" },
-  );
+  browser = await chromium.launch({
+    ...(dev ? { executablePath: dev } : { channel: "msedge" }),
+    args: [
+      "--use-fake-device-for-media-stream",
+      "--use-fake-ui-for-media-stream",
+    ],
+  });
   const ownerContext = await browser.newContext({
     viewport: { width: 1280, height: 850 },
     permissions: ["clipboard-read", "clipboard-write"],
@@ -123,6 +128,26 @@ try {
     .click();
   await shopper.getByRole("searchbox").fill("");
   await shopper.getByRole("button", { name: "Speak a shopping list" }).click();
+  await shopper.route("**/api/shop/transcribe?shop=*", (route) => {
+    const request = route.request();
+    assert.equal(request.headers()["content-type"], "audio/wav");
+    assert.equal(request.headers()["x-language"], "en");
+    assert.equal(request.postDataBuffer().subarray(0, 4).toString(), "RIFF");
+    return route.fulfill({ json: { text: "Rice x 2", provider: "sarvam" } });
+  });
+  await shopper.getByRole("button", { name: "Use Sarvam backup" }).click();
+  const finish = shopper.getByRole("button", {
+    name: "Finish Sarvam recording",
+  });
+  await finish.waitFor();
+  // Allow the recording API to write initial audio frames before stopping.
+  await new Promise((resolve) => setTimeout(resolve, 850));
+  await finish.click();
+  await shopper.waitForFunction(() =>
+    [...document.querySelectorAll("dialog textarea")].some(
+      (field) => field.value === "Rice x 2",
+    ),
+  );
   await shopper.getByRole("button", { name: "Microphone" }).click();
   await shopper.getByRole("button", { name: "Interpret", exact: true }).click();
   assert.equal(await shopper.getByLabel("Number requested").inputValue(), "4");

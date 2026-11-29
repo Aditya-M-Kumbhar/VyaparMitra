@@ -86,6 +86,33 @@ async function report(state, from, to, db) {
 export async function shopApi(endpoint, req, res, db, data, query, json) {
   const post = req.method === "POST";
   const demo = query.get("demo") === "1";
+  if (endpoint === "transcribe" && post) {
+    const id = query.get("shop");
+    check(
+      id &&
+        /^[a-f0-9-]{36}$/.test(id) &&
+        (await db.one("shops", { id: "inventory:" + id })),
+      "Shop not found.",
+      404,
+    );
+    check(
+      process.env.SARVAM_API_KEY?.trim(),
+      "Sarvam backup is unavailable.",
+      503,
+    );
+    check(
+      req.headers["content-type"]?.split(";")[0] === "audio/wav",
+      "Expected WAV audio.",
+      415,
+    );
+    check(
+      ["en", "hi", "mr"].includes(req.headers["x-language"]),
+      "Unsupported speech language.",
+      400,
+    );
+    const { serveTranscription } = await import("./counter-guide.mjs");
+    return await serveTranscription(req, res, "sarvam");
+  }
   if (endpoint === "voice" && post) {
     const transcript = clean(data.text, 350);
     check(
@@ -173,6 +200,7 @@ export async function shopApi(endpoint, req, res, db, data, query, json) {
       const owned = await owner(req, db, sample);
       return json(200, {
         ...publicShop(row.state),
+        sarvamBackup: Boolean(process.env.SARVAM_API_KEY?.trim()),
         ...(owned?.id === row.id
           ? { ownerPortal: sample ? "/?demo=1" : "/" }
           : {}),

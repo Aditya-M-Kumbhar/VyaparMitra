@@ -361,6 +361,17 @@ const server = http.createServer(async (req, res) => {
       const { serveLanguage } = await import("./azure-language.mjs");
       return await serveLanguage(req, res);
     }
+    if (post && url.pathname === "/api/shop/transcribe") {
+      return await shopApi(
+        "transcribe",
+        req,
+        res,
+        db,
+        {},
+        url.searchParams,
+        json,
+      );
+    }
     const a = post ? await body(req) : {};
     const endpoint = url.pathname.slice(5);
     if (endpoint.startsWith("shop/"))

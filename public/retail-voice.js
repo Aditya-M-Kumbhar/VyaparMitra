@@ -1,4 +1,31 @@
+import { cloudMicrophone } from "./cloud-mic.js";
 import { interpretLocally, labelFor, normalize } from "./voice-intent.js";
+const backupCopy = {
+  en: {
+    label: "Use Sarvam backup",
+    stop: "Finish Sarvam recording",
+    notice:
+      "Use this if the browser microphone struggles. Your recording is sent to Sarvam for transcription.",
+    busy: "Opening microphone…",
+    error: "Sarvam recording unavailable. You can type your list.",
+  },
+  hi: {
+    label: "Sarvam बैकअप इस्तेमाल करें",
+    stop: "Sarvam रिकॉर्डिंग पूरी करें",
+    notice:
+      "ब्राउज़र माइक्रोफ़ोन में दिक्कत हो तो इसका इस्तेमाल करें। रिकॉर्डिंग लिखने के लिए Sarvam को भेजी जाती है।",
+    busy: "माइक्रोफ़ोन खोल रहे हैं…",
+    error: "Sarvam रिकॉर्डिंग उपलब्ध नहीं है। आप सूची लिख सकते हैं।",
+  },
+  mr: {
+    label: "Sarvam बॅकअप वापरा",
+    stop: "Sarvam रेकॉर्डिंग पूर्ण करा",
+    notice:
+      "ब्राउझरचा मायक्रोफोन नीट चालत नसेल तर वापरा. मजकूर तयार करण्यासाठी रेकॉर्डिंग Sarvam कडे पाठवले जाते.",
+    busy: "मायक्रोफोन सुरू करत आहे…",
+    error: "Sarvam रेकॉर्डिंग उपलब्ध नाही. तुम्ही यादी लिहू शकता.",
+  },
+};
 const dictionary = {
   en: [
     "Build a list by voice",
@@ -91,7 +118,14 @@ export function shoppingVoice(dialog, shop, request, onAdd) {
   try {
     history = JSON.parse(localStorage.getItem(languageKey) || "{}") || {};
   } catch {}
+  let backupStop,
+    backupGeneration = 0,
+    resetBackup = () => {};
   const stop = () => {
+    backupGeneration++;
+    backupStop?.(true);
+    backupStop = undefined;
+    resetBackup();
     recognition?.abort();
     recognition = null;
   };
@@ -116,7 +150,10 @@ export function shoppingVoice(dialog, shop, request, onAdd) {
     languages.value = lang;
     field(form, d[2], languages);
     const mic = button(d[3]);
-    form.append(mic);
+    const micControls = node("div");
+    micControls.className = "bar";
+    micControls.append(mic);
+    form.append(micControls);
     const input = node("textarea");
     input.maxLength = 350;
     input.value = transcript;
@@ -166,6 +203,64 @@ export function shoppingVoice(dialog, shop, request, onAdd) {
         status.textContent = d[15];
       }
     };
+    if (shop.sarvamBackup) {
+      const labels = backupCopy[lang];
+      const backup = button(labels.label),
+        notice = node("small", labels.notice);
+      micControls.append(backup, notice);
+      resetBackup = () => {
+        backup.textContent = labels.label;
+        backup.disabled = false;
+      };
+      backup.onclick = async () => {
+        if (backupStop) {
+          backup.disabled = true;
+          backupStop();
+          return;
+        }
+        stop();
+        const session = backupGeneration;
+        const current = () =>
+          session === backupGeneration && dialog.open && form.isConnected;
+        backup.disabled = true;
+        status.textContent = labels.busy;
+        try {
+          const finish = await cloudMicrophone(
+            lang,
+            (text) => {
+              if (!current()) return;
+              input.value = text.slice(0, 350);
+              form.querySelector(".voice-review")?.remove();
+            },
+            (message) => {
+              if (current()) status.textContent = message;
+            },
+            "sarvam",
+            {
+              endpoint:
+                "/api/shop/transcribe?shop=" + encodeURIComponent(shop.id),
+              onDone: () => {
+                if (!current()) return;
+                backupStop = undefined;
+                resetBackup();
+              },
+            },
+          );
+          if (!current()) {
+            finish(true);
+            return;
+          }
+          backupStop = finish;
+          backup.textContent = labels.stop;
+          backup.disabled = false;
+        } catch {
+          if (current()) {
+            resetBackup();
+            status.textContent = labels.error;
+          }
+        }
+      };
+    }
     next.onclick = async () => {
       const text = input.value.trim();
       if (!text) {

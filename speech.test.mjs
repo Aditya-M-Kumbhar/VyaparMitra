@@ -30,7 +30,7 @@ test("Sarvam is preferred and Azure receives audio only on the combined route", 
     calls.push(url);
     if (url.includes("sarvam.ai")) {
       assert.equal(opts.body.get("language_code"), "mr-IN");
-      assert.equal(opts.body.get("model"), "saaras:v3");
+      assert.equal(opts.body.get("model"), "saaras:v4");
       return new Response("", { status: 429 });
     }
     assert.match(url, /language=mr-IN/);
@@ -91,4 +91,70 @@ test("Speech synthesis uses localized voice and safely escapes SSML", async () =
     );
     assert.equal(result.audio.toString(), "sound");
   }
+});
+
+test("storefront Sarvam backup validates the shop and pins the speech provider", async (t) => {
+  const [{ shopApi }, { Readable }] = await Promise.all([
+    import("./shop-api.mjs"),
+    import("node:stream"),
+  ]);
+  const previous = process.env.SARVAM_API_KEY;
+  t.after(() => {
+    if (previous === undefined) delete process.env.SARVAM_API_KEY;
+    else process.env.SARVAM_API_KEY = previous;
+  });
+  const id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const db = {
+    one: async (table, { id: found }) =>
+      found === "inventory:" + id ? { id: found } : undefined,
+  };
+  async function send(shop, headers = {}) {
+    const req = Readable.from([recording()]);
+    Object.assign(req, {
+      method: "POST",
+      socket: { remoteAddress: "test-storefront" },
+      headers: {
+        "content-type": "audio/wav",
+        "x-language": "hi",
+        "x-speech-provider": "groq",
+        ...headers,
+      },
+    });
+    const actual = {};
+    const res = {
+      writeHead(code) {
+        actual.status = code;
+      },
+      end(data) {
+        actual.body = JSON.parse(data);
+      },
+    };
+    await shopApi(
+      "transcribe",
+      req,
+      res,
+      db,
+      {},
+      new URLSearchParams({ shop }),
+      () => {},
+    );
+    return actual;
+  }
+  delete process.env.SARVAM_API_KEY;
+  await assert.rejects(send(id), { status: 503 });
+  process.env.SARVAM_API_KEY = "test-sarvam";
+  await assert.rejects(send("unknown"), { status: 404 });
+  await assert.rejects(send(id, { "content-type": "application/json" }), {
+    status: 415,
+  });
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "https://api.sarvam.ai/speech-to-text");
+    assert.equal(options.headers["api-subscription-key"], "test-sarvam");
+    assert.equal(options.body.get("language_code"), "hi-IN");
+    return Response.json({ transcript: "चार पैकेट चावल" });
+  });
+  assert.deepEqual(await send(id), {
+    status: 200,
+    body: { provider: "sarvam", text: "चार पैकेट चावल" },
+  });
 });

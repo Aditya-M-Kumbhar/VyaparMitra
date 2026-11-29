@@ -36,10 +36,11 @@ Create the Render Blueprint from the repository. Set MONGODB_URI to the Atlas da
 | Variable | Usage in the retail flow |
 | --- | --- |
 | MONGODB_URI | Required by the Render Blueprint. |
+| SARVAM_API_KEY | Enables the explicit Sarvam backup microphone on the customer storefront. |
 | GROQ_API_KEY | Optional catalogue-aware interpretation of customer transcripts when the customer opts in. Set GROQ_MODEL only to override the built-in model. |
 | AZURE_TRANSLATOR_KEY and AZURE_TRANSLATOR_REGION | Optional translation of news headlines for Hindi and Marathi audio. The region can be empty for a global Translator resource. |
 
-English market RSS uses no key. Customer dictation and read-aloud use browser speech support. Sarvam, Azure Speech, Azure AI Language and Resend are used by integrations retained from the earlier workflow. The current retail storefront can run without those credentials. Test QR requires no UPI gateway key.
+English market RSS uses no key. The primary microphone and read-aloud use browser speech support. When SARVAM_API_KEY is configured, customers can choose Use Sarvam backup and explicitly send a short recording for transcription. Azure Speech, Azure AI Language and Resend belong to integrations retained from the earlier workflow. The current retail storefront can run without those credentials. Test QR requires no UPI gateway key.
 
 ## Browser regression check
 
