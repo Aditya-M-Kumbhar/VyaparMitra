@@ -418,3 +418,148 @@ dialog::backdrop {
     padding: 24px;
   }
 }
+.tour {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: 1px solid #393044;
+  border-radius: 20px;
+  overflow: hidden;
+  min-height: min(690px, calc(100svh - 100px));
+  background: #fffdf6;
+}
+.tour aside {
+  background: #302237;
+  color: #ffdaa8;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  overflow: hidden;
+}
+.tour aside p {
+  margin: 0 8%;
+  font:
+    900 clamp(54px, 8vw, 118px)/1.15 "Nirmala UI",
+    Georgia,
+    serif;
+  letter-spacing: -0.06em;
+}
+.tour aside img {
+  width: 100%;
+  display: block;
+  margin-top: 28px;
+}
+.tour-panel {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: clamp(22px, 4vw, 58px);
+  gap: 25px;
+}
+.tour-track {
+  display: flex;
+  gap: 6px;
+}
+.tour-track span {
+  flex: 1;
+  height: 4px;
+  background: #e2d8cb;
+  border-radius: 5px;
+}
+.tour-track .on {
+  background: #a4512c;
+}
+.tour-content {
+  animation: tour-enter 0.32s ease-out both;
+}
+.tour-content h1 {
+  color: #302237;
+  font:
+    500 clamp(31px, 4vw, 59px)/1.1 Georgia,
+    "Nirmala UI",
+    serif;
+  letter-spacing: -0.04em;
+  margin: 12px 0;
+}
+.tour-choices {
+  display: grid;
+  gap: 8px;
+}
+.tour-choices button {
+  justify-content: space-between;
+  text-align: left;
+}
+.tour-choices button[aria-pressed="true"] {
+  border-color: #866689;
+  background: #eee3ed;
+}
+.tour-choices button::after {
+  content: "○";
+  margin-left: 10px;
+}
+.tour-choices button[aria-pressed="true"]::after {
+  content: "●";
+}
+.tour-example {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  border: 1px dashed #b78050;
+  background: #ffedcf;
+  border-radius: 12px;
+  padding: 16px;
+}
+.tour-example output {
+  font:
+    600 19px Georgia,
+    "Nirmala UI",
+    serif;
+}
+.tour-text {
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.tour footer {
+  gap: 8px;
+}
+@keyframes tour-enter {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (max-width: 720px) {
+  .tour {
+    grid-template-columns: 1fr;
+    min-height: 0;
+  }
+  .tour aside {
+    height: 118px;
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .tour aside p {
+    font-size: 54px;
+  }
+  .tour aside img {
+    width: 50%;
+    height: 100%;
+    object-fit: cover;
+    margin: 0;
+  }
+  .tour-panel {
+    padding: 22px;
+    gap: 18px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tour-content {
+    animation: none;
+  }
+}

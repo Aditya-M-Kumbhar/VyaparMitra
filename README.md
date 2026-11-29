@@ -1,6 +1,6 @@
 # VyaparSathi
 
-VyaparSathi gives a kirana owner a stock ledger, a shared customer storefront, test QR checkout, sales reports, and a spoken market briefing. The home page opens the owner counter directly. A private browser cookie keeps that shop available on the same browser and origin. The storefront link works for customers without an owner cookie. Clearing the cookie or switching browser profiles creates a different shop.
+VyaparSathi gives a kirana owner a stock ledger, a shared customer storefront, test QR checkout, sales reports, and a spoken market briefing. The first owner visit opens a skippable walkthrough in English, Hindi or Marathi. Returning visitors open the dashboard directly and can select **Replay walkthrough**. Customer links open the storefront directly. A private browser cookie keeps that shop available on the same browser and origin. The storefront link works for customers without an owner cookie. Clearing the cookie or switching browser profiles creates a different shop.
 
 ## Run
 
@@ -21,3 +21,4 @@ Use Node 24. Run npm ci and npm start, then open http://localhost:3000. Local st
 ## Deployment
 
 Use HTTPS for a public storefront. A copied localhost link works on the development machine. Customers on other devices need the HTTPS deployment address. Choose a durable database and backup policy before onboarding shops. The older purchasing workflow's data schema and API integration tests are retained for backwards compatibility. The current storefront does not use its sign-in screen.
+

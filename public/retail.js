@@ -1,3 +1,4 @@
+import { hasSeenTour, showTour } from "./retail-tour.js";
 const ctx = document.querySelector("#retail");
 const shopId = new URLSearchParams(location.search).get("shop");
 const h = (s) =>
@@ -84,7 +85,7 @@ function owner() {
       ["market", "Market audio"],
       ["settings", "Shop settings"],
     ]) +
-    "</nav>";
+    '<button data-action="tour">Replay walkthrough</button></nav>';
   let body;
   if (tab === "stock")
     body =
@@ -150,6 +151,9 @@ function owner() {
       nav +
       body,
   );
+  if (tab === "market")
+    ctx.querySelector("#news-lang").value =
+      localStorage.getItem("retail-tour-language") || "en";
 }
 function salesView() {
   const r = report || store.report;
@@ -448,6 +452,7 @@ function showReceipt(result) {
   };
 }
 async function action(k) {
+  if (k === "tour") return startTour();
   if (k === "copy") {
     await navigator.clipboard.writeText(link());
     status("Shop link copied.");
@@ -725,11 +730,27 @@ ctx.addEventListener("change", (e) => {
     }
   })();
 });
-refresh().catch((e) => {
-  ctx.innerHTML = shell(
-    "Shop counter",
-    "<h1>Could not open the shop</h1><p>" + h(e.message) + "</p>",
-  );
-});
+function openCounter() {
+  return refresh().catch((e) => {
+    ctx.innerHTML = shell(
+      "Shop counter",
+      "<h1>Could not open the shop</h1><p>" + h(e.message) + "</p>",
+    );
+  });
+}
+function startTour() {
+  window.speechSynthesis?.cancel();
+  speaking = false;
+  showTour(ctx, (page) => {
+    tab = page;
+    void openCounter();
+  });
+}
+if (
+  !shopId &&
+  (!hasSeenTour() || new URLSearchParams(location.search).has("setup"))
+)
+  startTour();
+else void openCounter();
 if ("serviceWorker" in navigator)
   navigator.serviceWorker.register("/sw.js").catch(() => {});
