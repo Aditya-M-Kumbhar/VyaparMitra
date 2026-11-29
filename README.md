@@ -22,3 +22,21 @@ Use Node 24. Run npm ci and npm start, then open http://localhost:3000. Local st
 
 Use HTTPS for a public storefront. A copied localhost link works on the development machine. Customers on other devices need the HTTPS deployment address. Choose a durable database and backup policy before onboarding shops. The older purchasing workflow's data schema and API integration tests are retained for backwards compatibility. The current storefront does not use its sign-in screen.
 
+
+## Walk through a populated shop
+
+Choose **Explore sample shop** on the intro or open http://localhost:3000/?demo=1. A fresh sample shop starts with nine products, six sample receipts for the current month and one reorder alert. Its storefront, stock edits and additional test sales stay in that sample shop. **Return to my shop** opens the regular counter.
+
+On the customer storefront, choose **Speak a shopping list**. Dictate or type a single product line in English, Hindi or Marathi. For example, the English review can suggest box when it hears kartoon, then ask how many listed packs one box contains. The user chooses the product, meaning and count before anything changes. The Remember option saves that meaning and conversion on this browser for that product and language. It does not train the microphone recognizer.
+
+## Render environment
+
+Create the Render Blueprint from the repository. Set MONGODB_URI to the Atlas database-user connection string, including the database name, and configure Atlas network access for your Render service. The Blueprint already binds the server and requires MongoDB. Verify /health and open /?demo=1 on the deployed hostname.
+
+| Variable | Usage in the retail flow |
+| --- | --- |
+| MONGODB_URI | Required by the Render Blueprint. |
+| GROQ_API_KEY | Optional catalogue-aware interpretation of customer transcripts when the customer opts in. Set GROQ_MODEL only to override the built-in model. |
+| AZURE_TRANSLATOR_KEY and AZURE_TRANSLATOR_REGION | Optional translation of news headlines for Hindi and Marathi audio. The region can be empty for a global Translator resource. |
+
+English market RSS uses no key. Customer dictation and read-aloud use browser speech support. Sarvam, Azure Speech, Azure AI Language and Resend are used by integrations retained from the earlier workflow. The current retail storefront can run without those credentials. Test QR requires no UPI gateway key.

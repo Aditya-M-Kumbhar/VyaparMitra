@@ -1,3 +1,4 @@
+import { interpretShopping } from "./shopping-voice.mjs";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import QRCode from "qrcode";
 import { marketNews, translateBriefing } from "./market-news.mjs";
@@ -25,12 +26,13 @@ const today = () =>
 const check = (ok, message, status = 400) => {
   if (!ok) throw Object.assign(Error(message), { status });
 };
-const cookie = (req) =>
+const cookieName = (demo) => (demo ? "vs_inventory_demo" : "vs_inventory");
+const cookie = (req, demo) =>
   req.headers.cookie
     ?.split(";")
     .map((x) => x.trim())
-    .find((x) => x.startsWith("vs_inventory="))
-    ?.slice(13);
+    .find((x) => x.startsWith(cookieName(demo) + "="))
+    ?.slice(cookieName(demo).length + 1);
 const integer = (n, min, max) =>
   Number.isSafeInteger(n) && n >= min && n <= max;
 const clean = (s, max) => (typeof s === "string" ? s.trim().slice(0, max) : "");
@@ -40,6 +42,7 @@ const safeDate = (s) =>
   new Date(s).toJSON()?.slice(0, 10) === s;
 function publicShop(state) {
   return {
+    sample: Boolean(state.sample),
     id: state.id,
     name: state.name,
     items: state.items.filter((x) => x.active),
@@ -82,21 +85,41 @@ async function report(state, from, to, db) {
 }
 export async function shopApi(endpoint, req, res, db, data, query, json) {
   const post = req.method === "POST";
+  const demo = query.get("demo") === "1";
+  if (endpoint === "voice" && post) {
+    const transcript = clean(data.text, 350);
+    check(
+      transcript && ["en", "hi", "mr"].includes(data.lang),
+      "Enter a short list instruction and choose its language.",
+    );
+    const shop =
+      typeof data.shop === "string" &&
+      (await db.one("shops", { id: "inventory:" + data.shop }));
+    check(shop, "Shop not found.", 404);
+    return json(200, {
+      intent: await interpretShopping(
+        transcript,
+        data.lang,
+        publicShop(shop.state).items,
+      ),
+    });
+  }
   if (endpoint === "market" && !post) {
-    check(await owner(req, db), "Open your shop dashboard first.", 401);
+    check(await owner(req, db, demo), "Open your shop dashboard first.", 401);
     return json(
       200,
       await translateBriefing(await marketNews(), query.get("lang")),
     );
   }
   if (endpoint === "init" && post) {
-    const saved = await owner(req, db);
+    const saved = await owner(req, db, demo);
     if (saved) return json(200, await ownerView(saved.state, db));
     const id = randomUUID(),
       token = secret();
     const state = {
       id,
-      name: "My Kirana",
+      name: demo ? "Sample Kirana" : "My Kirana",
+      sample: demo,
       upi: "",
       version: 0,
       items: seed.map(([name, category, unit, rupees, stock]) => ({
@@ -112,18 +135,20 @@ export async function shopApi(endpoint, req, res, db, data, query, json) {
       checkout: [],
     };
     await db.atomic(async () => {
+      if (demo) await seedSales(db, state);
       await db.insert("shops", { id: "inventory:" + id, state });
       await db.insert("tokens", {
         hash: hash(token),
         shop: "inventory:" + id,
-        scope: "inventory",
+        scope: demo ? "inventory-demo" : "inventory",
       });
     });
     const secure =
       req.socket.encrypted || req.headers["x-forwarded-proto"] === "https";
     res.setHeader(
       "Set-Cookie",
-      "vs_inventory=" +
+      cookieName(demo) +
+        "=" +
         token +
         "; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000" +
         (secure ? "; Secure" : ""),
@@ -252,7 +277,7 @@ export async function shopApi(endpoint, req, res, db, data, query, json) {
       }),
     );
   }
-  const owned = await owner(req, db);
+  const owned = await owner(req, db, demo);
   check(owned, "Open your shop dashboard first.", 401);
   if (endpoint === "report" && !post) {
     const from = query.get("from"),
@@ -323,10 +348,13 @@ export async function shopApi(endpoint, req, res, db, data, query, json) {
     );
   check(false, "Unknown shop endpoint.", 404);
 }
-async function owner(req, db) {
-  const key = cookie(req);
+async function owner(req, db, demo) {
+  const key = cookie(req, demo);
   if (!key || key.length !== 43) return null;
-  const token = await db.one("tokens", { hash: hash(key), scope: "inventory" });
+  const token = await db.one("tokens", {
+    hash: hash(key),
+    scope: demo ? "inventory-demo" : "inventory",
+  });
   return token ? db.one("shops", { id: token.shop }) : null;
 }
 async function ownerView(s, db) {
@@ -341,4 +369,62 @@ async function ownerView(s, db) {
 }
 function receipt(sale) {
   return { ...sale, testMode: true };
+}
+
+async function seedSales(db, shop) {
+  const current = today(),
+    month = current.slice(0, 7),
+    day = Number(current.slice(-2));
+  const dates = [1, 3, 5, 7, 11, 13].map(
+    (i) => month + "-" + String(Math.min(i, day)).padStart(2, "0"),
+  );
+  shop.items[2].stock = 9;
+  const baskets = [
+    [
+      [0, 3],
+      [6, 8],
+    ],
+    [
+      [3, 3],
+      [4, 2],
+    ],
+    [
+      [6, 10],
+      [7, 4],
+    ],
+    [
+      [1, 4],
+      [2, 3],
+    ],
+    [
+      [5, 2],
+      [6, 12],
+    ],
+    [
+      [0, 4],
+      [8, 2],
+    ],
+  ];
+  for (const [index, basket] of baskets.entries()) {
+    const items = basket.map(([at, qty]) => {
+      const item = shop.items[at];
+      item.stock -= qty;
+      return {
+        id: item.id,
+        name: item.name,
+        unit: item.unit,
+        qty,
+        price: item.price,
+      };
+    });
+    const id = randomUUID(),
+      date = dates[index],
+      total = items.reduce((sum, i) => sum + i.price * i.qty, 0);
+    await db.insert("shop_sales", {
+      shop: "inventory:" + shop.id,
+      key: id,
+      date,
+      state: { id, date, total, items, shop: shop.name, sample: true },
+    });
+  }
 }

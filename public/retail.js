@@ -1,6 +1,10 @@
+import { shoppingVoice } from "./retail-voice.js";
 import { hasSeenTour, showTour } from "./retail-tour.js";
 const ctx = document.querySelector("#retail");
 const shopId = new URLSearchParams(location.search).get("shop");
+const demoMode =
+  !shopId && new URLSearchParams(location.search).get("demo") === "1";
+const voiceQuantities = new Map();
 const h = (s) =>
   String(s ?? "").replace(
     /[&<>"']/g,
@@ -15,7 +19,9 @@ const cash = (n) =>
   );
 const call = async (path, data) => {
   const r = await fetch(
-    "/api/shop/" + path,
+    "/api/shop/" +
+      path +
+      (demoMode ? (path.includes("?") ? "&" : "?") + "demo=1" : ""),
     data === undefined
       ? {}
       : {
@@ -142,12 +148,15 @@ function owner() {
       h(store.upi) +
       '" maxlength="100"></label><p>Checkout uses a test QR. It records a simulated sale without moving money. The UPI ID is saved privately for payment setup.</p><button class="primary">Save settings</button></form></section>';
   ctx.innerHTML = shell(
-    "Owner counter",
+    store.sample ? "Sample data · test payments" : "Owner counter",
     '<section class="hero"><div><span class="eyebrow">SHOP COUNTER</span><h1>' +
       h(store.name) +
       '</h1><p>Manage your shelf, see what sells, and share your customer storefront.</p><div class="bar"><a class="primary" href="' +
       h(link()) +
       '" target="_blank" rel="noopener">Open customer storefront ↗</a><button data-action="copy">Copy shop link</button></div></div><img src="/market.svg" alt=""></section>' +
+      (demoMode
+        ? '<p class="sample-banner">Sample sales and stock are ready to explore. <a href="/">Return to my shop</a></p>'
+        : '<p class="sample-banner"><a href="/?demo=1">Explore sample stock and sales ↗</a></p>') +
       nav +
       body,
   );
@@ -229,7 +238,7 @@ function buyer() {
     "Customer storefront",
     '<section class="hero compact"><div><span class="eyebrow">CUSTOMER STOREFRONT</span><h1>' +
       h(store.name) +
-      '</h1><p>Pick what you need or scan a shopping list.</p><div class="bar"><button data-action="scan">Scan or import a list</button><button data-action="read-cart">Listen to my list</button></div></div><img src="/market.svg" alt=""></section><div class="twocol shop-grid"><section><div class="bar search"><h2>Browse stock</h2><input id="search" type="search" placeholder="Search products" aria-label="Search products" value="' +
+      '</h1><p>Pick what you need, scan a list, or say it in your own words.</p><div class="bar"><button class="primary" data-action="voice">Speak a shopping list</button><button data-action="scan">Scan or import a list</button><button data-action="read-cart">Listen to my list</button></div></div><img src="/market.svg" alt=""></section><div class="twocol shop-grid"><section><div class="bar search"><h2>Browse stock</h2><input id="search" type="search" placeholder="Search products" aria-label="Search products" value="' +
       h(query) +
       '"></div><div class="cards">' +
       products
@@ -272,6 +281,9 @@ function buyer() {
                 cart[i.id] +
                 " × " +
                 h(i.name) +
+                (voiceQuantities.has(i.id)
+                  ? " <small>(" + h(voiceQuantities.get(i.id)) + ")</small>"
+                  : "") +
                 " <b>" +
                 cash(cart[i.id] * i.price) +
                 "</b></p>",
@@ -394,6 +406,7 @@ function parseList(value) {
 function showReceipt(result) {
   order = null;
   cart = {};
+  voiceQuantities.clear();
   draw();
   modal(
     '<h2>Shopping receipt</h2><p class="pill">Test sale · no money moved</p><p>' +
@@ -453,6 +466,30 @@ function showReceipt(result) {
 }
 async function action(k) {
   if (k === "tour") return startTour();
+  if (k === "voice") {
+    modal("");
+    const d = ctx.querySelector("dialog");
+    shoppingVoice(d, store, call, (item, qty, spoken) => {
+      const next = (cart[item.id] || 0) + qty;
+      if (next > item.stock)
+        return (
+          "Only " +
+          item.stock +
+          " shop units of " +
+          item.name +
+          " are available."
+        );
+      const existing = cart[item.id] || 0;
+      cart[item.id] = next;
+      if (spoken.meaning && !existing)
+        voiceQuantities.set(item.id, spoken.count + " × " + spoken.meaning);
+      else voiceQuantities.delete(item.id);
+      d.close();
+      buyer();
+      status("Added " + qty + " × " + item.name + " to your list.");
+    });
+    return;
+  }
   if (k === "copy") {
     await navigator.clipboard.writeText(link());
     status("Shop link copied.");
@@ -615,6 +652,7 @@ ctx.addEventListener("click", (e) => {
         Math.min(i.stock, (cart[i.id] || 0) + Number(b.dataset.change)),
       );
     cart[i.id] = n;
+    voiceQuantities.delete(i.id);
     buyer();
     ctx
       .querySelector(
@@ -682,6 +720,7 @@ ctx.addEventListener("submit", (e) => {
           "No products matched. Check names and stock, then try again.",
         );
       cart = { ...cart, ...matched };
+      for (const id of Object.keys(matched)) voiceQuantities.delete(id);
       buyer();
       status(
         "Review the imported quantities." +
@@ -746,7 +785,10 @@ function startTour() {
     void openCounter();
   });
 }
-if (
+if (demoMode && !new URLSearchParams(location.search).has("setup")) {
+  tab = "sales";
+  void openCounter();
+} else if (
   !shopId &&
   (!hasSeenTour() || new URLSearchParams(location.search).has("setup"))
 )

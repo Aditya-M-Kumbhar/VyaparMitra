@@ -563,3 +563,19 @@ dialog::backdrop {
     animation: none;
   }
 }
+.sample-banner {
+  background: #fbebd4;
+  border: 1px solid #ded1b9;
+  border-radius: 10px;
+  padding: 10px 14px;
+}
+.voice-review {
+  border-top: 1px solid #d4cebd;
+  padding-top: 12px;
+}
+.voice-review h3 {
+  margin: 0;
+}
+.voice-review small {
+  line-height: 1.4;
+}

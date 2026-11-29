@@ -89,3 +89,40 @@ test("inventory checkout isolates owners, protects the last unit and records a s
   });
   assert.equal(older.orders, 0);
 });
+
+test("the seeded demo has its own cookie and sales, separate from the owner's shop", async (t) => {
+  const db = sqliteStore(":memory:");
+  t.after(() => db.close());
+  const init = async (q, cookie) => {
+    const result = {};
+    return shopApi(
+      "init",
+      { method: "POST", headers: { cookie }, socket: {} },
+      {
+        setHeader(k, v) {
+          result.cookie = v.split(";")[0];
+        },
+      },
+      db,
+      {},
+      new URLSearchParams(q),
+      (status, data) => ({ ...result, data }),
+    );
+  };
+  const real = await init("");
+  const demo = await init("demo=1", real.cookie);
+  assert.equal(demo.data.sample, true);
+  assert.notEqual(real.data.id, demo.data.id);
+  assert.equal(demo.data.report.orders, 6);
+  assert.ok(demo.data.report.products.length > 1);
+  assert.ok(demo.data.report.low.length > 0);
+  assert.equal(real.data.report.orders, 0);
+  assert.equal(
+    (await init("", real.cookie + "; " + demo.cookie)).data.id,
+    real.data.id,
+  );
+  assert.equal(
+    (await init("demo=1", real.cookie + "; " + demo.cookie)).data.id,
+    demo.data.id,
+  );
+});

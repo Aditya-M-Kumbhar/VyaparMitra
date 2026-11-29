@@ -282,6 +282,14 @@ export function showTour(root, onFinish) {
       ),
       button(t.skip, finish, "tour-text"),
     );
+    const demo = element(
+      "a",
+      { en: "Explore sample shop", hi: "नमूना दुकान देखें", mr: "नमुना दुकान पाहा" }[
+        lang
+      ],
+    );
+    demo.href = "/?demo=1";
+    foot.append(demo);
     if (focus) {
       heading.tabIndex = -1;
       heading.focus({ preventScroll: true });
