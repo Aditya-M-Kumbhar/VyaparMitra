@@ -10,6 +10,7 @@ export const tables = [
   "accounts",
   "sessions",
   "email_tokens",
+  "shop_sales",
 ];
 const indexes = {
   shops: [["id"]],
@@ -19,6 +20,7 @@ const indexes = {
   accounts: [["id"], ["email"]],
   sessions: [["hash"]],
   email_tokens: [["hash"]],
+  shop_sales: [["shop", "key"]],
 };
 
 export async function mongoStore(uri) {
@@ -41,6 +43,7 @@ export async function mongoStore(uri) {
             unique: true,
           });
     }
+    await db.collection("shop_sales").createIndex({ shop: 1, date: 1 });
     await db.collection("accounts").createIndex({ role: 1, zone: 1 });
     await db
       .collection("email_tokens")
@@ -86,6 +89,8 @@ export function sqliteStore(file, { readOnly = false } = {}) {
     CREATE TABLE IF NOT EXISTS receipts(shop TEXT,key TEXT,hash TEXT,PRIMARY KEY(shop,key));
     CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,email TEXT UNIQUE,name TEXT,role TEXT,zone TEXT,salt TEXT,digest TEXT);
     CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,account TEXT,expires INTEGER);
+    CREATE TABLE IF NOT EXISTS shop_sales(shop TEXT,key TEXT,date TEXT,state TEXT NOT NULL,PRIMARY KEY(shop,key));
+    CREATE INDEX IF NOT EXISTS shop_sales_dates ON shop_sales(shop,date);
     CREATE TABLE IF NOT EXISTS email_tokens(hash TEXT PRIMARY KEY,account TEXT,purpose TEXT,expires INTEGER,issued INTEGER);`);
     if (
       !db
@@ -123,11 +128,12 @@ export function sqliteStore(file, { readOnly = false } = {}) {
       clauses = [];
     for (const [field, value] of Object.entries(where)) {
       if (typeof value === "object") {
-        const [op, n] = Object.entries(value)[0];
-        const sql = { $lte: "<=", $gt: ">" }[op];
-        if (!sql) throw Error("Unsupported comparison");
-        clauses.push(field + sql + "?");
-        values.push(n);
+        for (const [op, bound] of Object.entries(value)) {
+          const sql = { $gte: ">=", $lte: "<=", $gt: ">" }[op];
+          if (!sql) throw Error("Unsupported comparison");
+          clauses.push(field + sql + "?");
+          values.push(bound);
+        }
       } else {
         clauses.push(field + "=?");
         values.push(value);

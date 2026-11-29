@@ -1,39 +1,23 @@
 # VyaparSathi
 
-A buying counter for kirana retailers and suppliers, with an interactive setup in English, Hindi and Marathi. **Try the demo** opens a private practice workspace. **Open my counter** opens the account workflow.
+VyaparSathi gives a kirana owner a stock ledger, a shared customer storefront, test QR checkout, sales reports, and a spoken market briefing. The home page opens the owner counter directly. A private browser cookie keeps that shop available on the same browser and origin. The storefront link works for customers without an owner cookie. Clearing the cookie or switching browser profiles creates a different shop.
 
-## Run locally
+## Run
 
-Use Node 24. Run npm ci and npm start, then open http://localhost:3000. Direct startup uses SQLite when MONGODB_URI is blank. Docker Compose starts the app and a single-member MongoDB replica set with a named volume and no public database port.
+Use Node 24. Run npm ci and npm start, then open http://localhost:3000. Local startup uses SQLite when MONGODB_URI is blank. Docker Compose starts a local MongoDB replica set and persists its data in a named volume. A hosted deployment can use Atlas with MONGODB_URI and REQUIRE_MONGODB=1. Run npm test for the automated suite.
 
-To exercise a real transaction, register a retailer and a supplier in the same Pune service zone using separate browser profiles. Publish a retailer request, quote from the supplier account, then review and accept from the retailer account. Both parties can open the agreed order.
+## Try an order
 
-## Configure providers
+1. The counter starts with editable seed stock. Set the shop name and optional UPI ID under **Shop settings**. Use **Open customer storefront** to view the shop.
+2. Pick products from available stock, paste a shopping list, or import a QR image, text file, or clear English list photo. QR and photo processing run in the browser. Photo OCR requires network access to load its recognition assets.
+3. Choose **Get test QR**, then **Confirm test payment**. The QR contains a test reference and amount. The UPI ID stays private. No payment-provider connection, live transfer, settlement or bank verification occurs.
+4. Download the receipt. The backend checks availability again, then records the test sale and deducts stock in one transaction. A repeated confirmation returns the existing receipt.
+5. Open **Sales analysis** for date-range totals, demand by product, daily sales and current reorder alerts. The report can be spoken aloud. Reports label the sales as simulated.
 
-Set credentials in the ignored local .env or the hosted service's secret settings. Restart the application after changes. Signed-in users can open **More speech and language tools** at the counter.
+## Market audio
 
-| Setting | Purpose |
-| --- | --- |
-| MONGODB_URI | MongoDB Atlas or replica-set URI, including the database name. |
-| REQUIRE_MONGODB | Set to 1 to require MongoDB for hosted deployment. |
-| SARVAM_API_KEY | Default hosted dictation with Saaras v3 and speech playback with Bulbul v3. |
-| AZURE_SPEECH_KEY, AZURE_SPEECH_REGION | Azure dictation and playback. Select Azure directly or permit fallback from Sarvam. |
-| AZURE_LANGUAGE_KEY, AZURE_LANGUAGE_ENDPOINT | On-request language detection using the HTTPS endpoint shown for the Azure AI Language resource. |
-| AZURE_TRANSLATOR_KEY, AZURE_TRANSLATOR_REGION | Optional English translation for review. Region can be blank for a global Translator resource. |
-| GROQ_API_KEY, GROQ_MODEL | Optional guide Q&A and Groq dictation. The default help model is openai/gpt-oss-20b. |
-| RESEND_API_KEY, MAIL_FROM | Account verification and recovery. Use a sender address from a verified domain. |
-| PORT, HOST, DATA_DIR | Listener settings and local SQLite data directory. |
+**Market audio** reads recent India-focused headlines about staples, FMCG, retail, trade and inflation. Headlines come from multiple publishers discovered through topical news feeds and retain publisher attribution. The browser voices play English by default. To enable Hindi and Marathi headline translation, configure AZURE_TRANSLATOR_KEY and, for a regional resource, AZURE_TRANSLATOR_REGION. Availability of voices depends on the device. The briefing summarizes the available headlines and does not issue trading or stocking instructions.
 
-The selected speech service receives the recording or read-aloud text after the user initiates the action. Transcripts stay editable before submission. Azure text review shows the original and any suggested translation before applying edits. The keyboard and browser microphone can work independently of cloud credentials.
+## Deployment
 
-## Move data from SQLite to MongoDB
-
-Stop the old instance and back up its SQLite files. Set MONGODB_URI to an empty replica-set database and run npm run migrate:sqlite -- .data/vyapar.sqlite. The import opens the source read-only, rejects a populated destination, and uses one transaction. Use a separately tested batch migration if the source is too large for one transaction. Check accounts, shop vocabulary and orders before switching traffic.
-
-## Deploy and verify
-
-The Render Blueprint requires MONGODB_URI. Deploy behind HTTPS, configure MongoDB network access, and check backups before accepting customer data. Atlas Free is a development tier. See the [Atlas setup guide](https://www.mongodb.com/docs/atlas/tutorial/deploy-free-tier-cluster/).
-
-Run npm test for the automated suite. Set MONGODB_TEST_URI to a local replica set or dedicated test cluster to repeat the API tests with temporary MongoDB databases. Provider tests use mocked responses. Live cloud speech, email and public deployment need separate verification with configured resources.
-
-[Original sandbox demonstration](docs/demo.webm)
+Use HTTPS for a public storefront. A copied localhost link works on the development machine. Customers on other devices need the HTTPS deployment address. Choose a durable database and backup policy before onboarding shops. The older purchasing workflow's data schema and API integration tests are retained for backwards compatibility. The current storefront does not use its sign-in screen.

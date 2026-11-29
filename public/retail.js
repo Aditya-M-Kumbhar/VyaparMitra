@@ -1,0 +1,735 @@
+const ctx = document.querySelector("#retail");
+const shopId = new URLSearchParams(location.search).get("shop");
+const h = (s) =>
+  String(s ?? "").replace(
+    /[&<>"']/g,
+    (x) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        x
+      ],
+  );
+const cash = (n) =>
+  new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(
+    n / 100,
+  );
+const call = async (path, data) => {
+  const r = await fetch(
+    "/api/shop/" + path,
+    data === undefined
+      ? {}
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(data),
+        },
+  );
+  const result = await r.json();
+  if (!r.ok) throw Error(result.error || "Could not complete that action.");
+  return result;
+};
+let store,
+  tab = "stock",
+  cart = {},
+  order,
+  report,
+  news,
+  query = "",
+  pending = false,
+  speaking = false;
+const shell = (title, inside) =>
+  '<header class="mast"><a href="' +
+  (shopId ? h(location.pathname + location.search) : "/") +
+  '" class="brand"><img alt="" src="/icon.svg">VyaparSathi</a><span>' +
+  title +
+  "</span></header><main>" +
+  inside +
+  '<p class="status" aria-live="polite"></p></main><dialog></dialog>';
+const status = (s) => {
+  const e = ctx.querySelector(".status");
+  if (e) e.textContent = s;
+};
+const link = () =>
+  location.origin + "/shop?shop=" + encodeURIComponent(store.id);
+const buttons = (names) =>
+  names
+    .map(
+      ([key, label]) =>
+        '<button class="nav" data-tab="' +
+        key +
+        '" aria-pressed="' +
+        (tab === key) +
+        '">' +
+        label +
+        "</button>",
+    )
+    .join("");
+function stats(rows) {
+  return (
+    '<div class="stats">' +
+    rows
+      .map(
+        ([key, value]) =>
+          "<div><span>" + key + "</span><strong>" + value + "</strong></div>",
+      )
+      .join("") +
+    "</div>"
+  );
+}
+function owner() {
+  const nav =
+    "<nav>" +
+    buttons([
+      ["stock", "Inventory"],
+      ["sales", "Sales analysis"],
+      ["market", "Market audio"],
+      ["settings", "Shop settings"],
+    ]) +
+    "</nav>";
+  let body;
+  if (tab === "stock")
+    body =
+      stats([
+        ["Listed products", store.items.filter((x) => x.active).length],
+        [
+          "Units on shelf",
+          store.items.filter((x) => x.active).reduce((n, x) => n + x.stock, 0),
+        ],
+        [
+          "At reorder level",
+          store.items.filter((x) => x.active && x.stock <= x.reorder).length,
+        ],
+      ]) +
+      '<section class="paper"><div class="bar"><h2>Stock ledger</h2><button class="primary" data-action="add">Add product</button></div><div class="scroll"><table><thead><tr><th>Product</th><th>Price</th><th>Available</th><th>Status</th><th></th></tr></thead><tbody>' +
+      store.items
+        .map(
+          (i) =>
+            "<tr><th>" +
+            h(i.name) +
+            "<small>" +
+            h(i.category) +
+            " · " +
+            h(i.unit) +
+            "</small></th><td>" +
+            cash(i.price) +
+            "</td><td>" +
+            i.stock +
+            '</td><td><span class="pill">' +
+            (!i.active
+              ? "Hidden"
+              : i.stock <= i.reorder
+                ? "Reorder"
+                : "On shelf") +
+            '</span></td><td><button data-item="' +
+            h(i.id) +
+            '">Edit</button></td></tr>',
+        )
+        .join("") +
+      "</tbody></table></div></section>";
+  if (tab === "sales") body = salesView();
+  if (tab === "market")
+    body =
+      '<section class="paper audio"><div class="signal" aria-hidden="true">▁ ▂ ▅ ▃ ▇ ▃ ▅ ▂ ▁</div><h2>Listen to the market</h2><p>Indian staples prices, FMCG supply, wholesale trade and inflation. The briefing reads recent market headlines and names each publisher.</p><div class="bar"><button class="primary" data-action="listen">' +
+      (speaking ? "Stop audio" : "Play market briefing") +
+      '</button><label>Language <select id="news-lang"><option value="en">English</option><option value="hi">हिन्दी</option><option value="mr">मराठी</option></select></label></div><p id="news-state" role="status">' +
+      (news ? news.articles.length + " market headlines available" : "") +
+      "</p></section>";
+  if (tab === "settings")
+    body =
+      '<section class="paper"><h2>Shop identity &amp; UPI</h2><form id="settings" class="fields"><label>Shop name<input name="name" required value="' +
+      h(store.name) +
+      '" maxlength="75"></label><label>Owner UPI ID<input name="upi" placeholder="yourshop@bank" value="' +
+      h(store.upi) +
+      '" maxlength="100"></label><p>Checkout uses a test QR. It records a simulated sale without moving money. The UPI ID is saved privately for payment setup.</p><button class="primary">Save settings</button></form></section>';
+  ctx.innerHTML = shell(
+    "Owner counter",
+    '<section class="hero"><div><span class="eyebrow">SHOP COUNTER</span><h1>' +
+      h(store.name) +
+      '</h1><p>Manage your shelf, see what sells, and share your customer storefront.</p><div class="bar"><a class="primary" href="' +
+      h(link()) +
+      '" target="_blank" rel="noopener">Open customer storefront ↗</a><button data-action="copy">Copy shop link</button></div></div><img src="/market.svg" alt=""></section>' +
+      nav +
+      body,
+  );
+}
+function salesView() {
+  const r = report || store.report;
+  const max = Math.max(1, ...r.products.map((p) => p.units));
+  return (
+    '<section class="paper"><div class="bar"><div><h2>Sales analysis</h2><p>Test sales only. Choose any date range for demand and turnover.</p></div><button data-action="read-sales">Listen to report</button></div><form id="dates" class="bar"><label>From<input name="from" type="date" required value="' +
+    r.from +
+    '"></label><label>Through<input name="to" type="date" required value="' +
+    r.to +
+    '"></label><button class="primary">Run report</button></form></section>' +
+    stats([
+      ["Test sales value", cash(r.total)],
+      ["Receipts", r.orders],
+      ["Units sold", r.units],
+    ]) +
+    '<div class="twocol"><section class="paper"><h2>Demand by product</h2>' +
+    (r.products.length
+      ? r.products
+          .map(
+            (p) =>
+              '<div class="rank"><span>' +
+              h(p.name) +
+              '</span><progress max="' +
+              max +
+              '" value="' +
+              p.units +
+              '"></progress><b>' +
+              p.units +
+              " sold</b><small>" +
+              cash(p.total) +
+              "</small></div>",
+          )
+          .join("")
+      : "<p>No sales in this date range yet.</p>") +
+    '</section><section class="paper"><h2>Restock watch</h2>' +
+    (r.low.length
+      ? r.low
+          .map(
+            (p) =>
+              "<p><b>" + h(p.name) + "</b> · " + p.stock + " remaining</p>",
+          )
+          .join("")
+      : "<p>All listed items are above their reorder thresholds.</p>") +
+    "</section></div>" +
+    '<section class="paper"><h2>Daily sales</h2>' +
+    (Object.keys(r.byDay).length
+      ? Object.entries(r.byDay)
+          .sort()
+          .map(
+            ([day, total]) =>
+              '<div class="bar"><time>' +
+              h(day) +
+              "</time><strong>" +
+              cash(total) +
+              "</strong></div>",
+          )
+          .join("")
+      : "<p>Confirmed test orders will appear here.</p>") +
+    "</section>"
+  );
+}
+function buyer() {
+  const products = store.items.filter(
+    (x) =>
+      !query ||
+      [x.name, x.category, x.unit].some((v) =>
+        v.toLowerCase().includes(query.toLowerCase()),
+      ),
+  );
+  const lines = store.items.filter((i) => cart[i.id]);
+  const total = lines.reduce((sum, i) => sum + i.price * cart[i.id], 0);
+  ctx.innerHTML = shell(
+    "Customer storefront",
+    '<section class="hero compact"><div><span class="eyebrow">CUSTOMER STOREFRONT</span><h1>' +
+      h(store.name) +
+      '</h1><p>Pick what you need or scan a shopping list.</p><div class="bar"><button data-action="scan">Scan or import a list</button><button data-action="read-cart">Listen to my list</button></div></div><img src="/market.svg" alt=""></section><div class="twocol shop-grid"><section><div class="bar search"><h2>Browse stock</h2><input id="search" type="search" placeholder="Search products" aria-label="Search products" value="' +
+      h(query) +
+      '"></div><div class="cards">' +
+      products
+        .map(
+          (i) =>
+            '<article class="product"><span class="pill">' +
+            h(i.category) +
+            "</span><h3>" +
+            h(i.name) +
+            "</h3><p>" +
+            h(i.unit) +
+            " · " +
+            (i.stock ? i.stock + " available" : "Sold out") +
+            '</p><div class="bar"><b>' +
+            cash(i.price) +
+            '</b><div class="qty"><button data-change="-1" data-id="' +
+            i.id +
+            '" aria-label="Remove one ' +
+            h(i.name) +
+            '" ' +
+            (!cart[i.id] ? "disabled" : "") +
+            ">−</button><b>" +
+            (cart[i.id] || 0) +
+            '</b><button data-change="1" data-id="' +
+            i.id +
+            '" aria-label="Add one ' +
+            h(i.name) +
+            '" ' +
+            ((cart[i.id] || 0) >= i.stock ? "disabled" : "") +
+            ">+</button></div></div></article>",
+        )
+        .join("") +
+      (products.length ? "" : "<p>No products match your search.</p>") +
+      '</div></section><aside class="paper basket"><h2>Your list</h2>' +
+      (lines.length
+        ? lines
+            .map(
+              (i) =>
+                "<p>" +
+                cart[i.id] +
+                " × " +
+                h(i.name) +
+                " <b>" +
+                cash(cart[i.id] * i.price) +
+                "</b></p>",
+            )
+            .join("")
+        : "<p>Add products to get started.</p>") +
+      '<div class="bar bill"><b>Total</b><strong>' +
+      cash(total) +
+      '</strong></div><button class="primary" data-action="checkout" ' +
+      (lines.length ? "" : "disabled") +
+      ">Get test QR</button></aside></div>",
+  );
+}
+const draw = () => (shopId ? buyer() : owner());
+function modal(html) {
+  const d = ctx.querySelector("dialog");
+  d.innerHTML =
+    '<button class="close" data-action="close" aria-label="Close">×</button>' +
+    html;
+  if (!d.open) d.showModal();
+}
+async function refresh() {
+  store = await call(
+    shopId ? "public?shop=" + encodeURIComponent(shopId) : "init",
+    shopId ? undefined : {},
+  );
+  draw();
+}
+function edit(id) {
+  const i = store.items.find((x) => x.id === id) || {
+    name: "",
+    category: "",
+    unit: "",
+    stock: 0,
+    price: 0,
+    reorder: 8,
+    active: true,
+  };
+  modal(
+    "<h2>" +
+      (id ? "Edit stock" : "Add a product") +
+      '</h2><form class="fields" id="stock-edit" data-id="' +
+      h(id || "") +
+      '">' +
+      [
+        ["name", "Product name", i.name],
+        ["category", "Category", i.category],
+        ["unit", "Pack or unit", i.unit],
+        ["price", "Price in ₹", id ? (i.price / 100).toFixed(2) : ""],
+        ["stock", "Stock count", i.stock],
+        ["reorder", "Reorder at", i.reorder],
+      ]
+        .map(
+          ([k, label, value]) =>
+            "<label>" +
+            label +
+            '<input required name="' +
+            k +
+            '" value="' +
+            h(value) +
+            '" ' +
+            (["price", "stock", "reorder"].includes(k)
+              ? 'type="number" min="' +
+                (k === "price" ? "0.01" : "0") +
+                '" step="' +
+                (k === "price" ? "0.01" : "1") +
+                '"'
+              : 'maxlength="75"') +
+            "></label>",
+        )
+        .join("") +
+      '<label class="check"><input type="checkbox" name="active" ' +
+      (i.active ? "checked" : "") +
+      '> Show on storefront</label><button class="primary">Save product</button><p role="status" class="dialog-status"></p></form>',
+  );
+}
+function speak(text, lang = "en-IN") {
+  if (!window.speechSynthesis)
+    throw Error("This browser cannot play spoken audio.");
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = lang;
+  speechSynthesis.speak(u);
+  return u;
+}
+const scanModal = () =>
+  modal(
+    '<h2>Import a shopping list</h2><p>Upload a QR image or a photo, or paste a list. Use one product per line, for example “Rice x 2”. Review the matches before checkout.</p><form id="scan" class="fields"><label>QR image, photo or text file<input id="scan-file" type="file" accept="image/*,.txt,text/plain"></label><label>Shopping list<textarea name="list" rows="5" placeholder="Rice x 2&#10;Sugar x 1"></textarea></label><button class="primary">Match products</button><p role="status" class="dialog-status"></p></form>',
+  );
+function parseList(value) {
+  const matched = {},
+    unknown = [];
+  for (const line of value
+    .split(/[\n;]+/)
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .slice(0, 100)) {
+    const prefix = line.match(/^(\d+)\s*[x×]?\s+(.+)$/i),
+      suffix = line.match(/^(.+?)\s*[x×:]\s*(\d+)$/i);
+    const label = (prefix?.[2] || suffix?.[1] || line).trim().toLowerCase();
+    const qty = Number(prefix?.[1] || suffix?.[2] || 1);
+    const hits = store.items.filter((x) => x.name.toLowerCase() === label);
+    const candidates = hits.length
+      ? hits
+      : store.items.filter((x) => x.name.toLowerCase().includes(label));
+    if (candidates.length !== 1 || qty < 1) {
+      unknown.push(line);
+      continue;
+    }
+    const i = candidates[0],
+      next = (matched[i.id] || 0) + qty;
+    if (next > i.stock) {
+      unknown.push(line);
+      continue;
+    }
+    matched[i.id] = next;
+  }
+  return { matched, unknown };
+}
+function showReceipt(result) {
+  order = null;
+  cart = {};
+  draw();
+  modal(
+    '<h2>Shopping receipt</h2><p class="pill">Test sale · no money moved</p><p>' +
+      h(result.shop) +
+      " · " +
+      h(result.date) +
+      " · " +
+      h(result.id.slice(0, 8)) +
+      "</p><ul>" +
+      result.items
+        .map(
+          (i) =>
+            "<li>" +
+            i.qty +
+            " × " +
+            h(i.name) +
+            " · " +
+            cash(i.qty * i.price) +
+            "</li>",
+        )
+        .join("") +
+      "</ul><h3>" +
+      cash(result.total) +
+      '</h3><button class="primary" data-action="receipt-download">Download list</button>',
+  );
+  ctx.querySelector("[data-action=receipt-download]").onclick = () => {
+    const file = new Blob(
+      [
+        result.shop +
+          " · Test receipt\n" +
+          result.date +
+          "\n" +
+          result.items
+            .map(
+              (i) =>
+                i.qty +
+                " × " +
+                i.name +
+                " (" +
+                i.unit +
+                ") · " +
+                cash(i.price * i.qty),
+            )
+            .join("\n") +
+          "\nTotal: " +
+          cash(result.total) +
+          "\nNo money moved.",
+      ],
+      { type: "text/plain" },
+    );
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(file);
+    a.download = "shopping-" + result.id.slice(0, 8) + ".txt";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+}
+async function action(k) {
+  if (k === "copy") {
+    await navigator.clipboard.writeText(link());
+    status("Shop link copied.");
+    return;
+  }
+  if (k === "add") return edit();
+  if (k === "close") {
+    ctx.querySelector("dialog").close();
+    return;
+  }
+  if (k === "scan") return scanModal();
+  if (k === "read-sales") {
+    const r = report || store.report;
+    const leaders = r.products
+      .slice(0, 5)
+      .map((p) => p.name + ", " + p.units + " units")
+      .join(". ");
+    const low = r.low
+      .slice(0, 5)
+      .map((p) => p.name + ", " + p.stock + " remaining")
+      .join(". ");
+    speak(
+      "Test sales from " +
+        r.from +
+        " through " +
+        r.to +
+        ". " +
+        r.orders +
+        " receipts, " +
+        r.units +
+        " units, total " +
+        (r.total / 100).toFixed(2) +
+        " rupees. " +
+        (leaders
+          ? "Highest demand. " + leaders + ". "
+          : "There are no sales in this date range. ") +
+        (low
+          ? "Restock watch. " + low
+          : "All listed items are above their reorder thresholds."),
+    );
+    return;
+  }
+  if (k === "read-cart") {
+    speak(
+      store.items
+        .filter((i) => cart[i.id])
+        .map((i) => cart[i.id] + " " + i.name)
+        .join(". ") || "Your list is empty.",
+    );
+    return;
+  }
+  if (k === "checkout") {
+    order = await call("checkout", {
+      shop: shopId,
+      items: Object.entries(cart)
+        .filter(([, qty]) => qty > 0)
+        .map(([id, qty]) => ({ id, qty })),
+    });
+    modal(
+      '<h2>Test payment</h2><p class="pill">TEST QR · no money moves</p><img class="qr" alt="Test checkout QR code" src="' +
+        order.qr +
+        '"><h3>' +
+        cash(order.total) +
+        '</h3><p>Simulate a successful payment to generate your shopping receipt and update stock.</p><button class="primary" data-action="confirm">Confirm test payment</button><p role="status" class="dialog-status"></p>',
+    );
+    return;
+  }
+  if (k === "confirm" && order) {
+    const result = await call("confirm", { shop: shopId, code: order.code });
+    try {
+      store = await call("public?shop=" + encodeURIComponent(shopId));
+    } catch {}
+    showReceipt(result);
+    return;
+  }
+  if (k === "listen") {
+    if (speaking) {
+      speechSynthesis.cancel();
+      speaking = false;
+      ctx.querySelector("[data-action=listen]").textContent =
+        "Play market briefing";
+      return;
+    }
+    const feedback = ctx.querySelector("#news-state"),
+      lang = ctx.querySelector("#news-lang").value;
+    feedback.textContent = "Preparing the market briefing…";
+    news = await call("market?lang=" + lang);
+    if (!feedback.isConnected) return;
+    if (!news.articles.length) {
+      feedback.textContent =
+        "Recent market news is unavailable. Try again shortly.";
+      return;
+    }
+    if (lang !== "en" && !news.translated) {
+      feedback.textContent =
+        "Translation is unavailable. Choose English to hear this briefing.";
+      return;
+    }
+    const intro = new Intl.DateTimeFormat(lang + "-IN", {
+      dateStyle: "long",
+      timeZone: "Asia/Kolkata",
+    }).format(new Date());
+    const text =
+      intro +
+      ". " +
+      news.articles
+        .slice(0, 7)
+        .map((a) => a.source + ". " + a.title)
+        .join(". ");
+    const voice = speak(text, lang + "-IN"),
+      b = ctx.querySelector("[data-action=listen]");
+    speaking = true;
+    b.textContent = "Stop audio";
+    feedback.textContent = news.stale
+      ? "Playing the last available briefing."
+      : "Playing " + Math.min(news.articles.length, 7) + " market headlines.";
+    voice.onend = voice.onerror = () => {
+      speaking = false;
+      b.textContent = "Play market briefing";
+    };
+    return;
+  }
+}
+async function run(el, fn) {
+  if (pending) return;
+  pending = true;
+  el.disabled = true;
+  try {
+    await fn();
+  } catch (e) {
+    const d = ctx.querySelector("dialog[open] .dialog-status");
+    if (d) d.textContent = e.message;
+    else status(e.message);
+  } finally {
+    pending = false;
+    el.disabled = false;
+  }
+}
+ctx.addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.tab) {
+    window.speechSynthesis?.cancel();
+    speaking = false;
+    tab = b.dataset.tab;
+    if (tab === "stock" || tab === "sales") {
+      void run(b, async () => {
+        await refresh();
+        if (tab === "sales") report = null;
+        draw();
+      });
+    } else draw();
+    return;
+  }
+  if (b.dataset.item) return edit(b.dataset.item);
+  if (b.dataset.change) {
+    const i = store.items.find((x) => x.id === b.dataset.id),
+      n = Math.max(
+        0,
+        Math.min(i.stock, (cart[i.id] || 0) + Number(b.dataset.change)),
+      );
+    cart[i.id] = n;
+    buyer();
+    ctx
+      .querySelector(
+        '[data-change="' + b.dataset.change + '"][data-id="' + i.id + '"]',
+      )
+      ?.focus();
+    return;
+  }
+  if (b.dataset.action && b.dataset.action !== "receipt-download")
+    void run(b, () => action(b.dataset.action));
+});
+ctx.addEventListener("input", (e) => {
+  if (e.target.id === "search") {
+    query = e.target.value;
+    const pos = e.target.selectionStart;
+    buyer();
+    const input = ctx.querySelector("#search");
+    input.focus();
+    try {
+      input.setSelectionRange(pos, pos);
+    } catch {}
+  }
+});
+ctx.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const f = e.target,
+    data = Object.fromEntries(new FormData(f)),
+    b = f.querySelector("button:not([type]),button[type=submit]");
+  if (!b) return;
+  void run(b, async () => {
+    if (f.id === "stock-edit" || f.id === "settings") {
+      const payload =
+        f.id === "settings"
+          ? { type: "settings", ...data }
+          : {
+              type: "item",
+              item: {
+                ...data,
+                id: f.dataset.id,
+                price: Math.round(Number(data.price) * 100),
+                stock: Number(data.stock),
+                reorder: Number(data.reorder),
+                active: data.active === "on",
+              },
+            };
+      try {
+        store = await call("edit", { ...payload, version: store.version });
+      } catch (error) {
+        if (error.message.startsWith("Stock has changed")) await refresh();
+        throw error;
+      }
+      draw();
+      status("Saved.");
+      return;
+    }
+    if (f.id === "dates") {
+      report = await call("report?" + new URLSearchParams(data));
+      draw();
+      return;
+    }
+    if (f.id === "scan") {
+      const { matched, unknown } = parseList(data.list || "");
+      if (!Object.keys(matched).length)
+        throw Error(
+          "No products matched. Check names and stock, then try again.",
+        );
+      cart = { ...cart, ...matched };
+      buyer();
+      status(
+        "Review the imported quantities." +
+          (unknown.length
+            ? " Unmatched or unavailable: " + unknown.join(", ")
+            : ""),
+      );
+    }
+  });
+});
+ctx.addEventListener("change", (e) => {
+  if (e.target.id !== "scan-file" || !e.target.files[0]) return;
+  const f = e.target.form,
+    file = e.target.files[0],
+    message = f.querySelector(".dialog-status");
+  void (async () => {
+    try {
+      if (file.size > 8_000_000) throw Error("Choose a file under 8 MB.");
+      if (file.type === "text/plain" || file.name.endsWith(".txt")) {
+        f.elements.list.value = await file.text();
+        message.textContent = "Review the imported text.";
+        return;
+      }
+      const bmp = await createImageBitmap(file),
+        canvas = document.createElement("canvas"),
+        scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+      canvas.width = Math.round(bmp.width * scale);
+      canvas.height = Math.round(bmp.height * scale);
+      const c = canvas.getContext("2d");
+      c.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+      bmp.close();
+      const image = c.getImageData(0, 0, canvas.width, canvas.height),
+        qr = window.jsQR?.(image.data, image.width, image.height);
+      if (qr) {
+        f.elements.list.value = qr.data;
+        message.textContent = "QR read. Review the list text.";
+        return;
+      }
+      message.textContent = "Reading your photo…";
+      const { readPhoto } = await import("/list-photo.js");
+      f.elements.list.value = await readPhoto(canvas);
+      message.textContent = "Check the scanned text before matching.";
+    } catch (error) {
+      message.textContent =
+        error.message || "Could not scan. Paste the list instead.";
+    }
+  })();
+});
+refresh().catch((e) => {
+  ctx.innerHTML = shell(
+    "Shop counter",
+    "<h1>Could not open the shop</h1><p>" + h(e.message) + "</p>",
+  );
+});
+if ("serviceWorker" in navigator)
+  navigator.serviceWorker.register("/sw.js").catch(() => {});

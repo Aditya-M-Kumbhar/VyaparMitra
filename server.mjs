@@ -1,3 +1,4 @@
+import { shopApi } from "./shop-api.mjs";
 import { setupAccounts } from "./accounts.mjs";
 import http from "node:http";
 import { mongoStore, sqliteStore } from "./database.mjs";
@@ -362,6 +363,16 @@ const server = http.createServer(async (req, res) => {
     }
     const a = post ? await body(req) : {};
     const endpoint = url.pathname.slice(5);
+    if (endpoint.startsWith("shop/"))
+      return await shopApi(
+        endpoint.slice(5),
+        req,
+        res,
+        db,
+        a,
+        url.searchParams,
+        json,
+      );
     if (
       (post &&
         ["signup", "login", "logout", "forgot", "reset", "verify"].includes(
