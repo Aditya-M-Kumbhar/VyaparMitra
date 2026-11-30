@@ -141,11 +141,12 @@ function button(title) {
   b.type = "button";
   return b;
 }
-export function shoppingVoice(dialog, shop, request, onAdd) {
+export function shoppingVoice(dialog, shop, request, onAdd, options = {}) {
   const content = node("section");
   dialog.append(content);
   const voiceLanguageKey = "shopping-speech-language:" + shop.id;
   let lang =
+      options.language ||
       localStorage.getItem(voiceLanguageKey) ||
       localStorage.getItem("retail-tour-language") ||
       "en",
@@ -178,9 +179,9 @@ export function shoppingVoice(dialog, shop, request, onAdd) {
     allowAI = shop.aiVoice === true;
   function draw() {
     const learning = learningCopy[lang];
-    const names = aliases[lang] || {};
+    const names = { ...(aliases[lang] || {}), ...(options.aliases || {}) };
     const d = dictionary[lang],
-      heading = node("h2", d[0]),
+      heading = node("h2", options.title || d[0]),
       desc = node("p", d[1]),
       form = node("div");
     form.className = "fields";
@@ -347,7 +348,9 @@ export function shoppingVoice(dialog, shop, request, onAdd) {
             "sarvam",
             {
               endpoint:
+                options.transcribeEndpoint ||
                 "/api/shop/transcribe?shop=" + encodeURIComponent(shop.id),
+              token: options.token,
               keyterms: [
                 ...new Set([
                   ...Object.keys(names),
@@ -561,17 +564,20 @@ export function shoppingVoice(dialog, shop, request, onAdd) {
           lang,
           shop: shop.id,
           cloud: shop.sarvamBackup,
+          endpoint: options.speakEndpoint,
+          token: options.token,
         });
       };
       review.append(hear);
-      const add = button(d[13]);
+      const add = button(options.addLabel || d[13]);
       add.className = "primary";
       review.append(add);
-      add.onclick = () => {
+      add.onclick = async () => {
+        add.disabled = true;
         try {
           const confirmed = readRows.map((read) => read()).filter(Boolean);
           if (!confirmed.length) throw Error("Keep at least one item to add.");
-          const error = onAdd(confirmed);
+          const error = await onAdd(confirmed);
           if (error) throw Error(error);
           for (const line of confirmed) {
             const { item, word, nickname, spoken, remember } = line;
@@ -595,6 +601,8 @@ export function shoppingVoice(dialog, shop, request, onAdd) {
           );
         } catch (error) {
           status.textContent = error.message;
+        } finally {
+          add.disabled = false;
         }
       };
       review.querySelector("select")?.focus();

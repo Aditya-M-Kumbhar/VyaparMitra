@@ -50,3 +50,9 @@ Run npm run test:browser with Microsoft Edge installed, or set BROWSER_EXECUTABL
 ## Supplier bids
 
 Open **Supplier bids** from the owner navigation. **Try sample bids** starts a practice request and shows three labelled quotes. Compare their price, delivery time and coverage, or switch to the supplier view to enter a quote. This practice workspace uses wholesale orders and stays separate from customer test checkout and retail stock.
+
+## Owner restocking and market tips
+
+From Inventory, open **Restock by voice** and choose **Build stock list by voice**. Dictate several wholesale products in one take, review the proposed products and quantities, and save the draft. Confirmed product nicknames go into the wholesale workspace vocabulary and can be reused in later requests. The wholesale practice workspace is separate from retail checkout.
+
+In **Market audio**, **Play market briefing** reads the latest available headlines. **Hear shop tips** sends fresh headlines and basic active-stock context to Groq for a short spoken explanation and practical checks before ordering. It attributes the suggestions to available publishers and withholds suggestions when fresh evidence is unavailable. The owner decides what to buy. The same GROQ_API_KEY and SARVAM_API_KEY enable these features.

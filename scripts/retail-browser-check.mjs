@@ -443,6 +443,19 @@ try {
   );
   assert.ok(readbacks.at(-1).text.length > 20);
   await owner.getByRole("button", { name: "Stop audio" }).click();
+  await owner.route("**/api/shop/market-tips?*", (route) =>
+    route.fulfill({
+      json: {
+        text: "Recent reports show a change in wholesale rice prices. Compare local supplier quotes before restocking.",
+        sources: ["Market test news"],
+      },
+    }),
+  );
+  await owner.getByRole("button", { name: "Hear shop tips" }).click();
+  await owner.getByText(/AI suggestions based on Market test news/).waitFor();
+  await owner.locator(".audio audio[controls]").waitFor({ state: "visible" });
+  assert.match(readbacks.at(-1).text, /Compare local supplier quotes/);
+
   for (const page of [owner, shopper])
     assert.equal(
       await page.evaluate(
@@ -471,6 +484,78 @@ try {
   await owner.getByRole("link", { name: "Owner portal" }).click();
   await owner.getByRole("heading", { name: "Sales analysis" }).waitFor();
   assert.match(await owner.locator(".stats").innerText(), /Receipts\s+7/);
+  await owner.getByRole("button", { name: "Inventory", exact: true }).click();
+  await owner.getByRole("link", { name: "Restock by voice" }).click();
+  await owner.getByRole("heading", { name: "Restock by voice" }).waitFor();
+  let restockText;
+  await owner.route("**/api/restock-voice", (route) => {
+    const input = route.request().postDataJSON();
+    restockText = input;
+    return route.fulfill({
+      json: {
+        interpretedBy: "ai",
+        lines: [
+          {
+            source: "2 packs of Britannia Good Day",
+            itemId: "good-day",
+            qty: 2,
+            term: "",
+          },
+          { source: "3 Maggi Masala", itemId: "maggi", qty: 3, term: "" },
+        ],
+      },
+    });
+  });
+  await owner.evaluate(() => {
+    window.SpeechRecognition = class {
+      start() {
+        this.onstart?.();
+        this.onresult?.({
+          resultIndex: 0,
+          results: [
+            [
+              {
+                transcript: "2 packs of Britannia Good Day and 3 Maggi Masala",
+              },
+            ],
+          ],
+        });
+        this.onend?.();
+      }
+      abort() {}
+    };
+  });
+  await owner
+    .getByRole("button", { name: "Build stock list by voice" })
+    .click();
+  await owner
+    .getByRole("dialog")
+    .getByRole("button", { name: "Microphone" })
+    .click();
+  await owner.getByRole("heading", { name: "Review 2 list items" }).waitFor();
+  assert.equal(
+    restockText.text,
+    "2 packs of Britannia Good Day and 3 Maggi Masala",
+  );
+  await owner
+    .getByLabel(/What do you call this product/)
+    .first()
+    .fill("chai biscuit");
+  await owner.getByRole("button", { name: "Save stock list" }).click();
+  await owner.getByText(/Voice stock list saved/).waitFor();
+  assert.match(
+    await owner.locator(".ws .sheet").first().innerText(),
+    /Britannia Good Day[\s\S]*2 × carton[\s\S]*Maggi Masala[\s\S]*3 × carton/,
+  );
+  await owner.getByRole("button", { name: "Shop vocabulary" }).click();
+  await owner.getByText("chai biscuit", { exact: true }).waitFor();
+  await owner.reload();
+  await owner.getByRole("heading", { name: "Your stock list" }).waitFor();
+  assert.match(
+    await owner.locator(".ws .sheet").first().innerText(),
+    /Britannia Good Day[\s\S]*Maggi Masala/,
+  );
+
   // Two successive recognition results must reach AI in one request, with the complete list.
   await shopper.reload();
   await shopper.evaluate(() => {

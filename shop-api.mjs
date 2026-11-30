@@ -1,7 +1,7 @@
 import { interpretShopping } from "./shopping-voice.mjs";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import QRCode from "qrcode";
-import { marketNews, translateBriefing } from "./market-news.mjs";
+import { marketAdvice, marketNews, translateBriefing } from "./market-news.mjs";
 
 const seed = [
   ["Rice", "Grains", "1 kg", 65, 80],
@@ -154,6 +154,18 @@ export async function shopApi(endpoint, req, res, db, data, query, json) {
         data.lang,
         publicShop(shop.state).items,
         data.aliases,
+      ),
+    );
+  }
+  if (endpoint === "market-tips" && !post) {
+    const shop = await owner(req, db, demo);
+    check(shop, "Open your shop dashboard first.", 401);
+    return json(
+      200,
+      await marketAdvice(
+        await marketNews(),
+        query.get("lang"),
+        shop.state.items,
       ),
     );
   }

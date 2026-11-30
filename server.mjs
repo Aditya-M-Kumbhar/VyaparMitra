@@ -87,6 +87,45 @@ function act(s, a, role, supplierId = persona, supplier = persona) {
       else s.draft.push({ productId: a.productId, qty: a.qty });
       break;
     }
+    case "addVoiceLines": {
+      check(
+        Array.isArray(a.lines) && a.lines.length > 0 && a.lines.length <= 30,
+        "Review the stock list.",
+      );
+      const draft = new Map(s.draft.map((line) => [line.productId, line.qty]));
+      const memory = { ...s.memory };
+      for (const line of a.lines) {
+        const id = line?.productId,
+          qty = line?.qty;
+        check(
+          catalog.some((item) => item.id === id) &&
+            Number.isInteger(qty) &&
+            qty > 0 &&
+            qty <= 999,
+          "Review the product and quantity.",
+        );
+        const total = (draft.get(id) || 0) + qty;
+        check(total <= 9999, "Stock list quantity exceeds 9999.");
+        draft.set(id, total);
+        if (line.nickname) {
+          const nickname =
+            typeof line.nickname === "string"
+              ? line.nickname.normalize("NFKC").trim().toLowerCase()
+              : "";
+          check(
+            nickname.length >= 2 &&
+              nickname.length <= 40 &&
+              !Object.hasOwn(Object.prototype, nickname) &&
+              (!memory[nickname] || memory[nickname] === id),
+            "Review the shop nickname.",
+          );
+          memory[nickname] = id;
+        }
+      }
+      s.draft = [...draft].map(([productId, qty]) => ({ productId, qty }));
+      s.memory = memory;
+      break;
+    }
     case "remember":
     case "forget": {
       const n = String(a.nickname || "")
@@ -338,10 +377,48 @@ const server = http.createServer(async (req, res) => {
       const { serveCounterGuide } = await import("./counter-guide.mjs");
       return await serveCounterGuide(req, res);
     }
-    if (post && url.pathname === "/api/transcribe") {
-      check(await accounts.current(req), "Sign in before recording.", 401);
-      const { serveTranscription } = await import("./counter-guide.mjs");
-      return await serveTranscription(req, res);
+    if (
+      post &&
+      ["/api/transcribe", "/api/restock-voice"].includes(url.pathname)
+    ) {
+      const bearer =
+        req.headers.authorization?.match(/^Bearer ([\w-]{43})$/)?.[1];
+      const actor = bearer
+        ? await db.one("tokens", { hash: hash(bearer) })
+        : null;
+      const account = await accounts.current(req);
+      const allowedDemo = ["demo", "retailer"].includes(actor?.scope);
+      if (url.pathname === "/api/transcribe") {
+        check(
+          account || allowedDemo,
+          "Open a workspace before recording.",
+          401,
+        );
+        const { serveTranscription } = await import("./counter-guide.mjs");
+        return await serveTranscription(
+          req,
+          res,
+          allowedDemo ? "sarvam" : undefined,
+          allowedDemo ? actor.shop : undefined,
+        );
+      }
+      check(
+        account?.role === "retailer" || allowedDemo,
+        "Open a retailer workspace first.",
+        403,
+      );
+      const data = await body(req),
+        text =
+          typeof data.text === "string" ? data.text.trim().slice(0, 2000) : "";
+      check(
+        text && ["en", "hi", "mr"].includes(data.lang),
+        "Enter a stock list and choose its language.",
+      );
+      const { interpretShopping } = await import("./shopping-voice.mjs");
+      return json(
+        200,
+        await interpretShopping(text, data.lang, catalog, data.aliases),
+      );
     }
     if (post && url.pathname === "/api/synthesize") {
       const bearer =

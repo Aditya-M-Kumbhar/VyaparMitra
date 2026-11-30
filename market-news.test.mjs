@@ -64,3 +64,81 @@ test("an Azure failure can fall back to Sarvam, and provider failure leaves Engl
     briefing,
   );
 });
+
+test("market advice cites current headlines, rejects invented source references, and withholds stale advice", async () => {
+  const { marketAdvice } = await import("./market-news.mjs");
+  const checkedAt = new Date().toISOString();
+  const headlines = {
+    checkedAt,
+    articles: [
+      {
+        title: "Wholesale rice prices change",
+        source: "Rice news",
+        date: checkedAt,
+      },
+    ],
+  };
+  let requests = 0;
+  const options = {
+    env: { GROQ_API_KEY: "test" },
+    request: async (url, opts) => {
+      requests++;
+      const input = JSON.parse(JSON.parse(opts.body).messages[1].content);
+      assert.equal(input.headlines[0].id, 1);
+      assert.deepEqual(input.stock, [
+        { name: "Rice", category: "Grains", stock: 3, reorder: 5 },
+      ]);
+      return Response.json({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                summary: {
+                  text: "Reports describe a change in wholesale rice prices",
+                  sourceIds: [1],
+                },
+                tips: [
+                  {
+                    text: "Compare local rice quotes before restocking",
+                    sourceIds: [1],
+                  },
+                  { text: "Made up supply claim", sourceIds: [9] },
+                ],
+              }),
+            },
+          },
+        ],
+      });
+    },
+  };
+  const inventory = [
+    {
+      active: true,
+      name: "Rice",
+      category: "Grains",
+      stock: 3,
+      reorder: 5,
+      upi: "private",
+    },
+  ];
+  const result = await marketAdvice(headlines, "en", inventory, options);
+  assert.match(result.text, /Compare local rice quotes/);
+  assert.doesNotMatch(result.text, /Made up/);
+  assert.deepEqual(result.sources, ["Rice news"]);
+  assert.deepEqual(
+    await marketAdvice(headlines, "en", inventory, options),
+    result,
+  );
+  assert.match(
+    (
+      await marketAdvice(
+        { ...headlines, stale: true },
+        "en",
+        inventory,
+        options,
+      )
+    ).unavailable,
+    /Fresh/,
+  );
+  assert.equal(requests, 1);
+});

@@ -5,4 +5,7 @@ const portal = demo ? "/?demo=1" : "/";
 document.querySelector("#bid-portal").href = portal;
 document.querySelector("#bid-back").href = portal;
 const language = localStorage.getItem("retail-tour-language") || "en";
-await openWorkspace("retailer", language, "offers");
+const restock = new URLSearchParams(location.search).get("view") === "restock";
+if (restock)
+  document.querySelector(".bidding-intro h1").textContent = "Restock by voice";
+await openWorkspace("retailer", language, restock ? "draft" : "offers");

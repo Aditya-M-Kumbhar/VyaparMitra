@@ -1,3 +1,4 @@
+import { shoppingVoice } from "./retail-voice.js";
 import { briefSpeech, startReadback, stopReadback } from "./readback.js";
 import { localize, translate } from "./workspace-language.js";
 let role,
@@ -449,7 +450,8 @@ function draft() {
           .join("")
       : "<p>Your list is empty. Speak a product and quantity, or choose a pack below.</p>") +
     '<div class="actions">' +
-    btn("Review request", "review", "", true) +
+    btn("Build stock list by voice", "restock-voice", "", true) +
+    btn("Review request", "review") +
     (undo.length ? btn("Undo last edit", "undo") : "") +
     '</div></section><aside class="sheet ochre"><h2>Add a pack</h2><form id="add"><label for="product">Catalogue pack</label><select id="product">' +
     options() +
@@ -749,6 +751,57 @@ function endCloud() {
   stop?.(true);
 }
 async function handle(a, v) {
+  if (a === "restock-voice" && role === "retailer") {
+    const dialog = $(".ws dialog");
+    dialog.innerHTML = btn("Close", "close");
+    if (!dialog.open) dialog.showModal();
+    const catalogue = state.catalog.map((item) => ({
+      ...item,
+      unit: item.unit + " · " + item.pack,
+    }));
+    shoppingVoice(
+      dialog,
+      {
+        id: "wholesale",
+        items: catalogue,
+        sarvamBackup: configuredSpeech.sarvam,
+        aiVoice: configuredSpeech.groq,
+      },
+      (path, body) => api("restock-voice", body),
+      async (lines) => {
+        try {
+          await act("addVoiceLines", {
+            lines: lines.map((line) => ({
+              productId: line.item.id,
+              qty: line.qty,
+              nickname: line.nickname,
+            })),
+          });
+        } catch (error) {
+          if (error.message.includes("Workspace changed"))
+            state = await api("state");
+          return error.message;
+        }
+        undo = [];
+        dialog.close();
+        draw("Voice stock list saved. Review it before asking suppliers.");
+      },
+      {
+        title: local(
+          "Speak your stock list",
+          "बोलकर स्टॉक सूची बनाएं",
+          "बोलून साठा यादी बनवा",
+        ),
+        addLabel: local("Save stock list", "स्टॉक सूची सहेजें", "साठा यादी जतन करा"),
+        language: lang,
+        aliases: state.memory,
+        transcribeEndpoint: "/api/transcribe",
+        speakEndpoint: "/api/synthesize",
+        token,
+      },
+    );
+    return;
+  }
   if (a === "language-review" && accountMode) {
     const { reviewLanguage } = await import("./language-review.js");
     return reviewLanguage($("#command"), lang, note);

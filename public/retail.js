@@ -186,7 +186,9 @@ function owner() {
           store.items.filter((x) => x.active && x.stock <= x.reorder).length,
         ],
       ]) +
-      '<section class="paper"><div class="bar"><h2>Stock ledger</h2><button class="primary" data-action="add">Add product</button></div><div class="scroll"><table><thead><tr><th>Product</th><th>Price</th><th>Available</th><th>Status</th><th></th></tr></thead><tbody>' +
+      '<section class="paper"><div class="bar"><h2>Stock ledger</h2><div class="bar"><a class="primary" href="/bidding.html?view=restock' +
+      (demoMode ? "&amp;demo=1" : "") +
+      '">Restock by voice</a><button data-action="add">Add product</button></div></div><div class="scroll"><table><thead><tr><th>Product</th><th>Price</th><th>Available</th><th>Status</th><th></th></tr></thead><tbody>' +
       store.items
         .map(
           (i) =>
@@ -217,7 +219,7 @@ function owner() {
     body =
       '<section class="paper audio"><div class="signal" aria-hidden="true">▁ ▂ ▅ ▃ ▇ ▃ ▅ ▂ ▁</div><h2>Listen to the market</h2><p>Indian staples prices, FMCG supply, wholesale trade and inflation. The briefing reads recent market headlines and names each publisher.</p><div class="bar"><button class="primary" data-action="listen">' +
       (speaking ? "Stop audio" : "Play market briefing") +
-      '</button><label>Language <select id="news-lang"><option value="en">English</option><option value="hi">हिन्दी</option><option value="mr">मराठी</option></select></label></div><p id="news-state" role="status">' +
+      '</button><label>Language <select id="news-lang"><option value="en">English</option><option value="hi">हिन्दी</option><option value="mr">मराठी</option></select></label><button data-action="market-tips">Hear shop tips</button></div><p id="news-state" role="status">' +
       (news ? news.articles.length + " market headlines available" : "") +
       "</p></section>";
   if (tab === "settings")
@@ -748,6 +750,24 @@ async function action(k) {
       store = await call("public?shop=" + encodeURIComponent(shopId));
     } catch {}
     showReceipt(result);
+    return;
+  }
+  if (k === "market-tips") {
+    stopReadback();
+    const feedback = ctx.querySelector("#news-state"),
+      lang = ctx.querySelector("#news-lang").value;
+    feedback.textContent = "Checking the latest reports and your stock…";
+    const advice = await call("market-tips?lang=" + lang);
+    if (!feedback.isConnected) return;
+    if (!advice.text) {
+      feedback.textContent = advice.unavailable || "Shop tips are unavailable.";
+      return;
+    }
+    feedback.textContent =
+      "AI suggestions based on " +
+      advice.sources.join(", ") +
+      ". Check local rates and stock before ordering.";
+    readAloud(ctx.querySelector(".audio"), advice.text, lang);
     return;
   }
   if (k === "listen") {
