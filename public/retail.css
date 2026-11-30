@@ -896,3 +896,36 @@ dialog::backdrop {
 .fields[hidden] {
   display: none;
 }
+.readback {
+  padding: 8px 0;
+  max-width: 100%;
+}
+.readback p {
+  margin: 4px 0;
+}
+.readback audio {
+  width: min(100%, 380px);
+  display: block;
+}
+.readback audio[hidden],
+.readback button[hidden] {
+  display: none;
+}
+.voice-review-line {
+  border: 1px solid #d8d3c7;
+  border-radius: 8px;
+  padding: 12px;
+  margin: 0;
+  min-width: 0;
+}
+.voice-review-line legend {
+  font-weight: 650;
+}
+.voice-review-line .voice-source {
+  overflow-wrap: anywhere;
+  color: #565b56;
+  margin: 0;
+}
+.voice-review-line[hidden] {
+  display: none;
+}

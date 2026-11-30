@@ -44,9 +44,14 @@ test("Groq gets context and invalid IDs fall back to a reviewable local result",
         {
           message: {
             content: JSON.stringify({
-              itemId: "outside shop",
-              qty: 1,
-              term: "cartoon",
+              lines: [
+                {
+                  source: "invented line",
+                  itemId: "outside shop",
+                  qty: 1,
+                  term: "cartoon",
+                },
+              ],
             }),
           },
         },
@@ -55,7 +60,17 @@ test("Groq gets context and invalid IDs fall back to a reviewable local result",
   });
   assert.deepEqual(
     await interpretShopping("4 cartoon of Good Day biscuits", "en", catalogue),
-    { itemId: "good", qty: 4, term: "cartoon" },
+    {
+      lines: [
+        {
+          source: "4 cartoon of Good Day biscuits",
+          itemId: "good",
+          qty: 4,
+          term: "cartoon",
+        },
+      ],
+      interpretedBy: "local",
+    },
   );
 });
 
@@ -72,5 +87,66 @@ test("a confirmed nickname resolves to the chosen product on later lists", () =>
       "chai biscuit": "hidden",
     }),
     null,
+  );
+});
+
+test("local fallback segments an unpunctuated list and retains unclear items", async () => {
+  const { localShoppingList } = await import("./public/voice-intent.js");
+  assert.deepEqual(
+    localShoppingList("two rice four Good Day biscuits", catalogue).map((r) => [
+      r.itemId,
+      r.qty,
+    ]),
+    [
+      ["rice", 2],
+      ["good", 4],
+    ],
+  );
+  const rows = localShoppingList(
+    "rice 2 and something unclear and 4 Good Day biscuits",
+    catalogue,
+  );
+  assert.equal(rows[0].itemId, "rice");
+  assert.deepEqual(rows[1], { source: "something unclear" });
+  assert.equal(rows[2].itemId, "good");
+});
+
+test("AI receives all clauses together and an omitted clause is shown for review", async (t) => {
+  const key = process.env.GROQ_API_KEY;
+  process.env.GROQ_API_KEY = "mock";
+  t.after(() => {
+    if (key === undefined) delete process.env.GROQ_API_KEY;
+    else process.env.GROQ_API_KEY = key;
+  });
+  const text = "2 Good Day biscuits, 5 mystery products, and 3 Rice";
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    assert.equal(
+      JSON.parse(JSON.parse(opts.body).messages[1].content).utterance,
+      text,
+    );
+    return Response.json({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              lines: [
+                { source: "2 Good Day biscuits", itemId: "good", qty: 2 },
+                { source: "3 Rice", itemId: "rice", qty: 3 },
+              ],
+            }),
+          },
+        },
+      ],
+    });
+  });
+  const result = await interpretShopping(text, "en", catalogue);
+  assert.equal(result.interpretedBy, "ai");
+  assert.deepEqual(
+    result.lines.map((r) => [r.source, r.itemId, r.qty]),
+    [
+      ["2 good day biscuits", "good", 2],
+      ["5 mystery products and", undefined, undefined],
+      ["3 rice", "rice", 3],
+    ],
   );
 });

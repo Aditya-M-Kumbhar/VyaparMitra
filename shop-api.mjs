@@ -43,6 +43,8 @@ const safeDate = (s) =>
 function publicShop(state) {
   return {
     sample: Boolean(state.sample),
+    sarvamBackup: Boolean(process.env.SARVAM_API_KEY?.trim()),
+    aiVoice: Boolean(process.env.GROQ_API_KEY?.trim()),
     id: state.id,
     name: state.name,
     items: state.items.filter((x) => x.active),
@@ -111,10 +113,32 @@ export async function shopApi(endpoint, req, res, db, data, query, json) {
       400,
     );
     const { serveTranscription } = await import("./counter-guide.mjs");
-    return await serveTranscription(req, res, "sarvam");
+    return await serveTranscription(req, res, "sarvam", id);
+  }
+  if (endpoint === "speak" && post) {
+    const id = data.shop;
+    check(
+      typeof id === "string" &&
+        /^[a-f0-9-]{36}$/.test(id) &&
+        (await db.one("shops", { id: "inventory:" + id })),
+      "Shop not found.",
+      404,
+    );
+    check(
+      process.env.SARVAM_API_KEY?.trim(),
+      "Cloud read-aloud is unavailable.",
+      503,
+    );
+    const { serveSynthesis } = await import("./counter-guide.mjs");
+    return serveSynthesis(
+      req,
+      res,
+      { provider: "sarvam", lang: data.lang, text: data.text },
+      id,
+    );
   }
   if (endpoint === "voice" && post) {
-    const transcript = clean(data.text, 350);
+    const transcript = clean(data.text, 2000);
     check(
       transcript && ["en", "hi", "mr"].includes(data.lang),
       "Enter a short list instruction and choose its language.",
@@ -123,13 +147,15 @@ export async function shopApi(endpoint, req, res, db, data, query, json) {
       typeof data.shop === "string" &&
       (await db.one("shops", { id: "inventory:" + data.shop }));
     check(shop, "Shop not found.", 404);
-    return json(200, {
-      intent: await interpretShopping(
+    return json(
+      200,
+      await interpretShopping(
         transcript,
         data.lang,
         publicShop(shop.state).items,
+        data.aliases,
       ),
-    });
+    );
   }
   if (endpoint === "market" && !post) {
     check(await owner(req, db, demo), "Open your shop dashboard first.", 401);
@@ -200,7 +226,6 @@ export async function shopApi(endpoint, req, res, db, data, query, json) {
       const owned = await owner(req, db, sample);
       return json(200, {
         ...publicShop(row.state),
-        sarvamBackup: Boolean(process.env.SARVAM_API_KEY?.trim()),
         ...(owned?.id === row.id
           ? { ownerPortal: sample ? "/?demo=1" : "/" }
           : {}),

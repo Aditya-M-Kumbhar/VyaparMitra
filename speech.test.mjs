@@ -168,3 +168,43 @@ test("storefront Sarvam backup validates the shop and pins the speech provider",
     },
   );
 });
+
+test("storefront audio returns Sarvam sound even when the browser has no device voice", async (t) => {
+  const { shopApi } = await import("./shop-api.mjs");
+  const id = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff";
+  const key = process.env.SARVAM_API_KEY;
+  process.env.SARVAM_API_KEY = "sarvam-mock-key";
+  t.after(() => {
+    if (key === undefined) delete process.env.SARVAM_API_KEY;
+    else process.env.SARVAM_API_KEY = key;
+  });
+  const db = { one: async () => ({ id: "inventory:" + id }) };
+  const sound = Buffer.from([0x49, 0x44, 0x33, 0x04, 0x00, 0x00]);
+  let response;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "https://api.sarvam.ai/text-to-speech");
+    const body = JSON.parse(options.body);
+    assert.equal(body.language_code, "mr-IN");
+    assert.equal(body.text, "दोन किलो तांदूळ");
+    return Response.json({ audios: [sound.toString("base64")] });
+  });
+  await shopApi(
+    "speak",
+    { method: "POST", headers: {}, socket: {} },
+    {
+      writeHead(status, headers) {
+        response = { status, headers };
+      },
+      end(body) {
+        response.body = body;
+      },
+    },
+    db,
+    { shop: id, lang: "mr", text: "दोन किलो तांदूळ" },
+    new URLSearchParams(),
+    () => {},
+  );
+  assert.equal(response.status, 200);
+  assert.equal(response.headers["Content-Type"], "audio/mpeg");
+  assert.deepEqual(response.body, sound);
+});

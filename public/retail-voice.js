@@ -1,5 +1,6 @@
 import { cloudMicrophone } from "./cloud-mic.js";
-import { interpretLocally, labelFor, normalize } from "./voice-intent.js";
+import { localShoppingList, labelFor, normalize } from "./voice-intent.js";
+import { startReadback, stopReadback } from "./readback.js";
 const learningCopy = {
   en: {
     alias: "What do you call this product? (optional)",
@@ -143,7 +144,11 @@ function button(title) {
 export function shoppingVoice(dialog, shop, request, onAdd) {
   const content = node("section");
   dialog.append(content);
-  let lang = localStorage.getItem("retail-tour-language") || "en",
+  const voiceLanguageKey = "shopping-speech-language:" + shop.id;
+  let lang =
+      localStorage.getItem(voiceLanguageKey) ||
+      localStorage.getItem("retail-tour-language") ||
+      "en",
     recognition;
   if (!Object.hasOwn(dictionary, lang)) lang = "en";
   const languageKey = "shopping-voice:" + shop.id;
@@ -156,19 +161,21 @@ export function shoppingVoice(dialog, shop, request, onAdd) {
   } catch {}
   let backupStop,
     backupGeneration = 0,
-    resetBackup = () => {};
+    resetBackup = () => {},
+    resetBrowser = () => {};
   const stop = () => {
     backupGeneration++;
     backupStop?.(true);
     backupStop = undefined;
     resetBackup();
-    window.speechSynthesis?.cancel();
+    stopReadback();
     recognition?.abort();
     recognition = null;
+    resetBrowser();
   };
   dialog.addEventListener("close", stop, { once: true });
   let transcript = "",
-    allowAI = false;
+    allowAI = shop.aiVoice === true;
   function draw() {
     const learning = learningCopy[lang];
     const names = aliases[lang] || {};
@@ -189,12 +196,16 @@ export function shoppingVoice(dialog, shop, request, onAdd) {
     languages.value = lang;
     field(form, d[2], languages);
     const mic = button(d[3]);
+    resetBrowser = () => {
+      mic.disabled = false;
+      mic.textContent = d[3];
+    };
     const micControls = node("div");
     micControls.className = "bar";
     micControls.append(mic);
     form.append(micControls);
     const input = node("textarea");
-    input.maxLength = 350;
+    input.maxLength = 2000;
     input.value = transcript;
     input.placeholder = d[18];
     field(form, d[4], input);
@@ -205,7 +216,7 @@ export function shoppingVoice(dialog, shop, request, onAdd) {
     ai.type = "checkbox";
     ai.checked = allowAI;
     const consent = aiLabel(ai, d[6]);
-    form.append(consent);
+    if (shop.aiVoice) form.append(consent);
     const next = button(d[5]);
     next.className = "primary";
     form.append(next);
@@ -218,9 +229,17 @@ export function shoppingVoice(dialog, shop, request, onAdd) {
       transcript = input.value;
       allowAI = ai.checked;
       lang = languages.value;
+      localStorage.setItem(voiceLanguageKey, lang);
       draw();
     };
     mic.onclick = () => {
+      if (recognition) {
+        if (recognition.stop) {
+          mic.disabled = true;
+          recognition.stop();
+        } else stop();
+        return;
+      }
       stop();
       const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!Speech) {
@@ -228,17 +247,60 @@ export function shoppingVoice(dialog, shop, request, onAdd) {
         return;
       }
       try {
-        recognition = new Speech();
-        recognition.lang = lang + "-IN";
-        recognition.onstart = () => (status.textContent = d[14]);
-        recognition.onresult = (e) => {
-          input.value = e.results[0][0].transcript;
-          form.querySelector(".voice-review")?.remove();
-          status.textContent = d[16];
+        const engine = new Speech();
+        recognition = engine;
+        engine.lang = lang + "-IN";
+        engine.continuous = true;
+        engine.interimResults = true;
+        const prefix = input.value.trim();
+        const fragments = new Map();
+        let failed = false;
+        engine.onstart = () => {
+          mic.textContent =
+            lang === "hi"
+              ? "रिकॉर्डिंग पूरी करें"
+              : lang === "mr"
+                ? "रेकॉर्डिंग पूर्ण करा"
+                : "Finish recording";
+          status.textContent = d[14];
         };
-        recognition.onerror = () => (status.textContent = d[15]);
-        recognition.start();
+        engine.onresult = (event) => {
+          if (recognition !== engine) return;
+          for (let i = event.resultIndex || 0; i < event.results.length; i++) {
+            const result = event.results[i];
+            if (result.isFinal !== false && result[0]?.transcript?.trim())
+              fragments.set(i, result[0].transcript.trim());
+          }
+          const captured = [...fragments.entries()]
+            .sort(([a], [b]) => a - b)
+            .map(([, text]) => text)
+            .join("\n");
+          input.value = [prefix, captured]
+            .filter(Boolean)
+            .join("\n")
+            .slice(0, 2000);
+          form.querySelector(".voice-review")?.remove();
+          status.textContent = d[14];
+        };
+        engine.onerror = () => {
+          failed = true;
+          status.textContent = d[15];
+        };
+        engine.onend = () => {
+          if (recognition !== engine) return;
+          recognition = null;
+          mic.disabled = false;
+          mic.textContent = d[3];
+          if (fragments.size) {
+            status.textContent = d[16];
+            void next.onclick();
+          } else if (!failed) status.textContent = d[15];
+        };
+        engine.start();
       } catch {
+        recognition = null;
+        mic.disabled = false;
+        mic.textContent = d[3];
         status.textContent = d[15];
       }
     };
@@ -246,7 +308,9 @@ export function shoppingVoice(dialog, shop, request, onAdd) {
       const labels = backupCopy[lang];
       const backup = button(labels.label),
         notice = node("small", labels.notice + " " + learning.hints);
-      micControls.append(backup, notice);
+      backup.className = "primary";
+      micControls.prepend(backup);
+      form.insertBefore(notice, micControls.nextSibling);
       resetBackup = () => {
         backup.textContent = labels.label;
         backup.disabled = false;
@@ -263,12 +327,18 @@ export function shoppingVoice(dialog, shop, request, onAdd) {
           session === backupGeneration && dialog.open && form.isConnected;
         backup.disabled = true;
         status.textContent = labels.busy;
+        const prefix = input.value.trim();
+        let captured = false;
         try {
           const finish = await cloudMicrophone(
             lang,
             (text) => {
               if (!current()) return;
-              input.value = text.slice(0, 350);
+              captured = Boolean(text.trim());
+              input.value = [prefix, text.trim()]
+                .filter(Boolean)
+                .join("\n")
+                .slice(0, 2000);
               form.querySelector(".voice-review")?.remove();
             },
             (message) => {
@@ -292,6 +362,7 @@ export function shoppingVoice(dialog, shop, request, onAdd) {
                 if (!current()) return;
                 backupStop = undefined;
                 resetBackup();
+                if (captured) void next.onclick();
               },
             },
           );
@@ -311,6 +382,7 @@ export function shoppingVoice(dialog, shop, request, onAdd) {
       };
     }
     next.onclick = async () => {
+      if (next.disabled) return;
       const text = input.value.trim();
       if (!text) {
         input.focus();
@@ -318,13 +390,28 @@ export function shoppingVoice(dialog, shop, request, onAdd) {
       }
       stop();
       next.disabled = true;
-      let guess = interpretLocally(text, shop.items, names);
+      let lines = localShoppingList(text, shop.items, names);
+      status.textContent = ai.checked
+        ? "Interpreting the complete transcript…"
+        : "Review the list below.";
       try {
-        if (ai.checked && !guess)
-          guess =
-            (await request("voice", { shop: shop.id, text, lang })).intent ||
-            guess;
+        if (ai.checked) {
+          const result = await request("voice", {
+            shop: shop.id,
+            text,
+            lang,
+            aliases: names,
+          });
+          if (Array.isArray(result.lines) && result.lines.length)
+            lines = result.lines;
+          status.textContent =
+            result.interpretedBy === "ai"
+              ? "AI interpretation ready. Review the lines before adding."
+              : "AI is unavailable. Review the locally matched lines.";
+        }
       } catch {
+        status.textContent =
+          "AI is unavailable. Review the locally matched lines.";
       } finally {
         next.disabled = false;
       }
@@ -333,144 +420,184 @@ export function shoppingVoice(dialog, shop, request, onAdd) {
       form.querySelector(".voice-review")?.remove();
       const review = node("div");
       review.className = "fields voice-review";
-      review.append(node("h3", guess ? d[16] : learning.prompt));
+      review.append(
+        node(
+          "h3",
+          lines.length > 1
+            ? "Review " + lines.length + " list items"
+            : lines[0]?.itemId
+              ? d[16]
+              : learning.prompt,
+        ),
+      );
       form.append(review);
-      const product = node("select");
-      product.add(new Option("—", ""));
-      for (const item of shop.items)
-        product.add(new Option(item.name + " · " + item.unit, item.id));
-      product.value = guess?.itemId || "";
-      field(review, d[8], product);
-      const qty = numberInput(guess?.qty ?? "");
-      field(review, d[9], qty);
-      const spokenTerm = normalize(guess?.term || "");
-      const termInput = node("input");
-      termInput.maxLength = 40;
-      termInput.value = spokenTerm;
-      const term = () => normalize(termInput.value);
-      const pack = node("div");
-      pack.className = "fields";
-      const meaning = node("input");
-      meaning.maxLength = 40;
-      const multiplier = numberInput(1);
-      const remember = node("input");
-      remember.type = "checkbox";
-      const remembered = node("small");
-      const meaningLabel = field(
-        pack,
-        d[10] + (spokenTerm ? " “" + spokenTerm + "”" : ""),
-        meaning,
-      ).parentElement;
-      field(pack, d[11], multiplier);
-      pack.append(node("small", d[17]), remembered, aiLabel(remember, d[12]));
-      if (!spokenTerm) field(review, learning.term, termInput);
-      review.append(pack);
-      const alias = node("input");
-      alias.maxLength = 40;
-      field(review, learning.alias, alias);
-      function packSettings() {
-        const word = term(),
-          saved = history[product.value + ":" + lang + ":" + word];
-        pack.hidden = !word;
-        meaning.value = saved?.meaning || labelFor(word, lang) || "";
-        multiplier.value = String(saved?.multiplier || 1);
-        remembered.textContent = saved
-          ? learning.saved + ": " + saved.meaning + " × " + saved.multiplier
-          : "";
-        if (!spokenTerm)
-          meaningLabel.firstChild.textContent =
-            d[10] + (word ? " “" + word + "”" : "");
-      }
-      packSettings();
-      product.onchange = packSettings;
-      termInput.oninput = packSettings;
-      if (window.speechSynthesis) {
-        const hear = button(learning.heard);
-        hear.onclick = () => {
-          speechSynthesis.cancel();
-          const words = spokenTerm
-            ? d[10] + " " + spokenTerm + ". " + d[11]
-            : learning.prompt;
-          const message = new SpeechSynthesisUtterance(words);
-          message.lang = lang + "-IN";
-          speechSynthesis.speak(message);
-        };
-        review.append(hear);
-      }
+      const readRows = [];
+      (lines.length ? lines : [{ source: text }]).forEach((guess, index) => {
+        const row = node("fieldset");
+        row.className = "fields voice-review-line";
+        row.append(
+          node("legend", String(index + 1)),
+          Object.assign(node("p", guess.source), { className: "voice-source" }),
+        );
+        review.append(row);
+        const product = node("select");
+        product.add(new Option("—", ""));
+        for (const item of shop.items)
+          product.add(new Option(item.name + " · " + item.unit, item.id));
+        product.value = guess?.itemId || "";
+        field(row, d[8], product);
+        const qty = numberInput(guess?.qty ?? "");
+        field(row, d[9], qty);
+        const spokenTerm = normalize(guess?.term || "");
+        const termInput = node("input");
+        termInput.maxLength = 40;
+        termInput.value = spokenTerm;
+        const term = () => normalize(termInput.value);
+        const pack = node("div");
+        pack.className = "fields";
+        const meaning = node("input");
+        meaning.maxLength = 40;
+        const multiplier = numberInput(1);
+        const remember = node("input");
+        remember.type = "checkbox";
+        const remembered = node("small");
+        const meaningLabel = field(
+          pack,
+          d[10] + (spokenTerm ? " “" + spokenTerm + "”" : ""),
+          meaning,
+        ).parentElement;
+        field(pack, d[11], multiplier);
+        pack.append(node("small", d[17]), remembered, aiLabel(remember, d[12]));
+        if (!spokenTerm) field(row, learning.term, termInput);
+        row.append(pack);
+        const alias = node("input");
+        alias.maxLength = 40;
+        field(row, learning.alias, alias);
+        function packSettings() {
+          const word = term(),
+            saved = history[product.value + ":" + lang + ":" + word];
+          pack.hidden = !word;
+          meaning.value = saved?.meaning || labelFor(word, lang) || "";
+          multiplier.value = String(saved?.multiplier || 1);
+          remembered.textContent = saved
+            ? learning.saved + ": " + saved.meaning + " × " + saved.multiplier
+            : "";
+          if (!spokenTerm)
+            meaningLabel.firstChild.textContent =
+              d[10] + (word ? " “" + word + "”" : "");
+        }
+        packSettings();
+        product.onchange = packSettings;
+        termInput.oninput = packSettings;
+
+        if (lines.length > 1) {
+          const skip = button("Skip this line");
+          skip.onclick = () => {
+            row.hidden = true;
+          };
+          row.append(skip);
+        }
+        readRows.push(() => {
+          if (row.hidden) return null;
+          const item = shop.items.find((x) => x.id === product.value);
+          const word = term(),
+            nickname = normalize(alias.value);
+          if (!item) {
+            product.focus();
+            throw Error("Choose the product for line " + (index + 1) + ".");
+          }
+          if (
+            nickname &&
+            (Object.hasOwn(Object.prototype, nickname) ||
+              (names[nickname] && names[nickname] !== item.id) ||
+              shop.items.some(
+                (other) =>
+                  other.id !== item.id && normalize(other.name) === nickname,
+              ))
+          ) {
+            alias.focus();
+            throw Error(learning.conflict);
+          }
+          const count = Number(qty.value),
+            per = word ? Number(multiplier.value) : 1;
+          if (
+            !Number.isInteger(count) ||
+            !Number.isInteger(per) ||
+            count < 1 ||
+            per < 1 ||
+            count * per > 999
+          ) {
+            qty.focus();
+            throw Error("Review the quantity for line " + (index + 1) + ".");
+          }
+          if (word && !meaning.value.trim()) {
+            meaning.focus();
+            throw Error(
+              "Confirm what “" + word + "” means on line " + (index + 1) + ".",
+            );
+          }
+          return {
+            item,
+            qty: count * per,
+            spoken: {
+              count,
+              meaning: word ? meaning.value.trim() : "",
+              multiplier: per,
+            },
+            word,
+            nickname,
+            remember: remember.checked,
+          };
+        });
+      });
+      const hear = button(learning.heard);
+      hear.onclick = () => {
+        const line = lines.find((item) => item.term);
+        const words = line
+          ? d[10] + " " + line.term + ". " + d[11]
+          : learning.prompt;
+        startReadback(review, {
+          text: words,
+          lang,
+          shop: shop.id,
+          cloud: shop.sarvamBackup,
+        });
+      };
+      review.append(hear);
       const add = button(d[13]);
       add.className = "primary";
       review.append(add);
       add.onclick = () => {
-        const item = shop.items.find((x) => x.id === product.value);
-        if (!item) {
-          product.focus();
-          return;
-        }
-        const word = term(),
-          nickname = normalize(alias.value);
-        if (
-          nickname &&
-          (Object.hasOwn(Object.prototype, nickname) ||
-            (names[nickname] && names[nickname] !== item.id) ||
-            shop.items.some(
-              (other) =>
-                other.id !== item.id && normalize(other.name) === nickname,
-            ))
-        ) {
-          status.textContent = learning.conflict;
-          alias.focus();
-          return;
-        }
-        const count = Number(qty.value),
-          per = word ? Number(multiplier.value) : 1;
-        if (
-          !Number.isInteger(count) ||
-          count < 1 ||
-          !Number.isInteger(per) ||
-          per < 1
-        ) {
-          qty.focus();
-          return;
-        }
-        if (word && !meaning.value.trim()) {
-          meaning.focus();
-          return;
-        }
-        const error = onAdd(item, count * per, {
-          count,
-          meaning: word ? meaning.value.trim() : "",
-          multiplier: per,
-        });
-        if (error) {
-          status.textContent = error;
-          return;
-        }
-        if (word && remember.checked) {
-          history[product.value + ":" + lang + ":" + word] = {
-            meaning: meaning.value.trim(),
-            multiplier: per,
-          };
+        try {
+          const confirmed = readRows.map((read) => read()).filter(Boolean);
+          if (!confirmed.length) throw Error("Keep at least one item to add.");
+          const error = onAdd(confirmed);
+          if (error) throw Error(error);
+          for (const line of confirmed) {
+            const { item, word, nickname, spoken, remember } = line;
+            if (word && remember)
+              history[item.id + ":" + lang + ":" + word] = {
+                meaning: spoken.meaning,
+                multiplier: spoken.multiplier,
+              };
+            if (nickname) names[nickname] = item.id;
+          }
+          aliases[lang] = Object.fromEntries(Object.entries(names).slice(-60));
           localStorage.setItem(
             languageKey,
             JSON.stringify(
               Object.fromEntries(Object.entries(history).slice(-120)),
             ),
           );
-        }
-        if (nickname) {
-          aliases[lang] = Object.fromEntries(
-            [
-              ...Object.entries(names).filter(([key]) => key !== nickname),
-              [nickname, item.id],
-            ].slice(-60),
-          );
           localStorage.setItem(
             languageKey + ":products",
             JSON.stringify(aliases),
           );
+        } catch (error) {
+          status.textContent = error.message;
         }
       };
-      product.focus();
+      review.querySelector("select")?.focus();
     };
   }
   draw();

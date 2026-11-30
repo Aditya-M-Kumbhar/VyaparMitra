@@ -1,3 +1,4 @@
+import { briefSpeech, startReadback, stopReadback } from "./readback.js";
 import { shoppingVoice } from "./retail-voice.js";
 import { hasSeenTour, showTour } from "./retail-tour.js";
 const ctx = document.querySelector("#retail");
@@ -18,8 +19,9 @@ function saveDraft() {
 function restoreDraft() {
   try {
     const draft = JSON.parse(sessionStorage.getItem(draftKey) || "{}");
-    for (const item of store.items) {
-      const count = draft.cart?.[item.id];
+    for (const [id, count] of Object.entries(draft.cart || {})) {
+      const item = store.items.find((product) => product.id === id);
+      if (!item) continue;
       if (!Number.isSafeInteger(count) || count < 1) continue;
       cart[item.id] = Math.min(count, item.stock, maxQuantity);
       const spoken =
@@ -305,6 +307,12 @@ function salesView() {
     "</section>"
   );
 }
+function basketItems() {
+  const items = new Map(store.items.map((item) => [item.id, item]));
+  return Object.keys(cart)
+    .filter((id) => cart[id] > 0 && items.has(id))
+    .map((id) => items.get(id));
+}
 function buyer() {
   const products = store.items.filter(
     (x) =>
@@ -313,7 +321,7 @@ function buyer() {
         v.toLowerCase().includes(query.toLowerCase()),
       ),
   );
-  const lines = store.items.filter((i) => cart[i.id]);
+  const lines = basketItems();
   const total = lines.reduce((sum, i) => sum + i.price * cart[i.id], 0);
   ctx.innerHTML = shell(
     "Customer storefront",
@@ -448,14 +456,14 @@ function edit(id) {
       '> Show on storefront</label><button class="primary">Save product</button><p role="status" class="dialog-status"></p></form>',
   );
 }
-function speak(text, lang = "en-IN") {
-  if (!window.speechSynthesis)
-    throw Error("This browser cannot play spoken audio.");
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = lang;
-  speechSynthesis.speak(u);
-  return u;
+function readAloud(container, text, lang = "en", onDone) {
+  return startReadback(container, {
+    text: briefSpeech(text),
+    lang,
+    shop: store.id,
+    cloud: store.sarvamBackup,
+    onDone,
+  });
 }
 const scanModal = () =>
   modal(
@@ -595,9 +603,9 @@ async function action(k) {
     return;
   }
   if (k === "download-list") {
-    const lines = store.items
-      .filter((i) => cart[i.id])
-      .map((i) => i.name + " [" + i.unit + "] x " + cart[i.id]);
+    const lines = basketItems().map(
+      (i) => i.name + " [" + i.unit + "] x " + cart[i.id],
+    );
     downloadText("shopping-list.txt", lines.join("\n") + "\n");
     return;
   }
@@ -621,25 +629,40 @@ async function action(k) {
   if (k === "voice") {
     modal("");
     const d = ctx.querySelector("dialog");
-    shoppingVoice(d, store, call, (item, qty, spoken) => {
-      const next = (cart[item.id] || 0) + qty;
-      if (next > Math.min(item.stock, maxQuantity))
-        return (
-          "Only " +
-          Math.min(item.stock, maxQuantity) +
-          " shop units of " +
-          item.name +
-          " are available."
-        );
-      const existing = cart[item.id] || 0;
-      cart[item.id] = next;
-      if (spoken.meaning && !existing)
-        voiceQuantities.set(item.id, spoken.count + " × " + spoken.meaning);
-      else voiceQuantities.delete(item.id);
+    shoppingVoice(d, store, call, (rows) => {
+      const next = { ...cart };
+      for (const { item, qty } of rows) {
+        const count = (next[item.id] || 0) + qty;
+        if (count > Math.min(item.stock, maxQuantity))
+          return (
+            "Only " +
+            Math.min(item.stock, maxQuantity) +
+            " shop units of " +
+            item.name +
+            " are available. Review the list."
+          );
+        next[item.id] = count;
+      }
+      if (Object.values(next).filter(Boolean).length > 75)
+        return "A shopping list can contain up to 75 products.";
+      for (const { item, qty, spoken } of rows) {
+        if (spoken.meaning && next[item.id] === qty)
+          voiceQuantities.set(item.id, spoken.count + " × " + spoken.meaning);
+        else voiceQuantities.delete(item.id);
+      }
+      cart = next;
       saveDraft();
       d.close();
       buyer();
-      status("Added " + qty + " × " + item.name + " to your list.");
+      status(
+        rows.length === 1
+          ? "Added " +
+              rows[0].qty +
+              " × " +
+              rows[0].item.name +
+              " to your list."
+          : "Added " + rows.length + " lines to your list in spoken order.",
+      );
     });
     return;
   }
@@ -664,7 +687,8 @@ async function action(k) {
       .slice(0, 5)
       .map((p) => p.name + ", " + p.stock + " remaining")
       .join(". ");
-    speak(
+    readAloud(
+      ctx.querySelector("#dates").closest("section"),
       "Test sales from " +
         r.from +
         " through " +
@@ -686,11 +710,16 @@ async function action(k) {
     return;
   }
   if (k === "read-cart") {
-    speak(
-      store.items
-        .filter((i) => cart[i.id])
+    readAloud(
+      ctx.querySelector(".basket"),
+      basketItems()
         .map((i) => cart[i.id] + " " + i.name)
         .join(". ") || "Your list is empty.",
+      ["en", "hi", "mr"].includes(
+        localStorage.getItem("shopping-speech-language:" + store.id),
+      )
+        ? localStorage.getItem("shopping-speech-language:" + store.id)
+        : "en",
     );
     return;
   }
@@ -723,7 +752,7 @@ async function action(k) {
   }
   if (k === "listen") {
     if (speaking) {
-      speechSynthesis.cancel();
+      stopReadback();
       speaking = false;
       ctx.querySelector("[data-action=listen]").textContent =
         "Play market briefing";
@@ -739,33 +768,43 @@ async function action(k) {
         "Recent market news is unavailable. Try again shortly.";
       return;
     }
-    if (lang !== "en" && !news.translated) {
-      feedback.textContent =
-        "Translation is unavailable. Choose English to hear this briefing.";
-      return;
+    const audioLang = lang !== "en" && !news.translated ? "en" : lang;
+    const segments = [
+      new Intl.DateTimeFormat(audioLang + "-IN", {
+        dateStyle: "long",
+        timeZone: "Asia/Kolkata",
+      }).format(new Date()),
+    ];
+    for (const article of news.articles.slice(0, 7)) {
+      const sentence = article.source + ". " + article.title;
+      if (segments.join(". ").length + sentence.length + 3 > 1200) break;
+      segments.push(sentence);
     }
-    const intro = new Intl.DateTimeFormat(lang + "-IN", {
-      dateStyle: "long",
-      timeZone: "Asia/Kolkata",
-    }).format(new Date());
-    const text =
-      intro +
-      ". " +
-      news.articles
-        .slice(0, 7)
-        .map((a) => a.source + ". " + a.title)
-        .join(". ");
-    const voice = speak(text, lang + "-IN"),
-      b = ctx.querySelector("[data-action=listen]");
+    if (segments.length === 1)
+      segments.push(
+        briefSpeech(
+          news.articles[0].source + ". " + news.articles[0].title,
+          1000,
+        ),
+      );
+    const button = ctx.querySelector("[data-action=listen]");
     speaking = true;
-    b.textContent = "Stop audio";
-    feedback.textContent = news.stale
-      ? "Playing the last available briefing."
-      : "Playing " + Math.min(news.articles.length, 7) + " market headlines.";
-    voice.onend = voice.onerror = () => {
-      speaking = false;
-      b.textContent = "Play market briefing";
-    };
+    button.textContent = "Stop audio";
+    feedback.textContent =
+      audioLang !== lang
+        ? "Translation is unavailable. Playing the English briefing."
+        : news.stale
+          ? "Last available market briefing."
+          : Math.min(segments.length - 1, 7) + " market headlines.";
+    readAloud(
+      ctx.querySelector(".audio"),
+      segments.join(". ") + ".",
+      audioLang,
+      () => {
+        speaking = false;
+        if (button.isConnected) button.textContent = "Play market briefing";
+      },
+    );
     return;
   }
 }
@@ -788,7 +827,7 @@ ctx.addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;
   if (b.dataset.tab) {
-    window.speechSynthesis?.cancel();
+    stopReadback();
     speaking = false;
     tab = b.dataset.tab;
     const selected = tab;
@@ -974,7 +1013,7 @@ function openCounter() {
   });
 }
 function startTour() {
-  window.speechSynthesis?.cancel();
+  stopReadback();
   speaking = false;
   showTour(ctx, (page) => {
     tab = page;

@@ -1,3 +1,4 @@
+import { startReadback, stopReadback } from "./readback.js";
 const copy = {
   en: {
     welcome: [
@@ -186,13 +187,13 @@ export function showTour(root, onFinish) {
     return node;
   };
   const move = (next) => {
-    window.speechSynthesis?.cancel();
+    stopReadback();
     step = next;
     applied = false;
     draw(true);
   };
   const finish = () => {
-    window.speechSynthesis?.cancel();
+    stopReadback();
     localStorage.setItem(key, "done");
     localStorage.setItem("retail-tour-language", lang);
     onFinish(targets[goal], lang);
@@ -258,19 +259,18 @@ export function showTour(root, onFinish) {
         }),
       );
       content.append(example);
-      if (window.speechSynthesis)
-        content.append(
-          button(
-            "◖ " + t.play,
-            () => {
-              speechSynthesis.cancel();
-              const u = new SpeechSynthesisUtterance(title + ". " + desc);
-              u.lang = lang + "-IN";
-              speechSynthesis.speak(u);
-            },
-            "tour-text",
-          ),
-        );
+      content.append(
+        button(
+          "◖ " + t.play,
+          () =>
+            startReadback(content, {
+              text: title + ". " + desc,
+              lang,
+              cloud: false,
+            }),
+          "tour-text",
+        ),
+      );
     }
     if (step > 0)
       foot.append(button("← " + t.back, () => move(step - 1), "tour-text"));

@@ -138,3 +138,92 @@ export function interpretLocally(transcript, catalogue, aliases = {}) {
   const relevant = term && !filler.test(term) ? term : "";
   return { itemId: item.id, qty: q.value, term: relevant };
 }
+function splitUnpunctuated(source, catalogue, aliases) {
+  const words = normalize(source).split(/ +/);
+  const names = [
+    ...catalogue.map((item) => normalize(item.name)),
+    ...Object.keys(aliases),
+  ]
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
+  const products = [];
+  for (let i = 0; i < words.length; i++) {
+    const name = names.find(
+      (n) => words.slice(i, i + n.split(" ").length).join(" ") === n,
+    );
+    if (name) {
+      const width = name.split(" ").length;
+      products.push({ start: i, end: i + width });
+      i += width - 1;
+    }
+  }
+  if (products.length < 2) return [];
+  const hasQuantity = (value) =>
+    /^\d+$/.test(value) || Object.hasOwn(numbers, value);
+  const prefixQuantity = words.slice(0, products[0].start).some(hasQuantity);
+  const boundaries = [0];
+  for (let i = 1; i < products.length; i++) {
+    const before = products[i - 1].end,
+      after = products[i].start;
+    if (prefixQuantity) {
+      const offset = words.slice(before, after).findIndex(hasQuantity);
+      if (offset < 0) return [];
+      boundaries.push(before + offset);
+    } else boundaries.push(after);
+  }
+  boundaries.push(words.length);
+  const proposals = boundaries.slice(0, -1).map((start, i) => {
+    const source = words.slice(start, boundaries[i + 1]).join(" ");
+    const intent = interpretLocally(source, catalogue, aliases);
+    return { source, ...intent };
+  });
+  return proposals.every((line) => line.itemId) ? proposals : [];
+}
+
+export function localShoppingList(transcript, catalogue, aliases = {}) {
+  const groups = transcript.split(
+    /[,;\n.!?।]+|\b(?:and then|and|also|then|aur|aani)\b|(?:^|\s)(?:और|आणि|अन्)(?=\s|$)/giu,
+  );
+  const rows = [];
+  for (const group of groups) {
+    const source = group.trim();
+    if (!source || /^(please|thanks|thank you|चाहिए|पाहिजे|द्या)$/i.test(source))
+      continue;
+    const intent = interpretLocally(source, catalogue, aliases);
+    if (intent) rows.push({ source, ...intent });
+    else {
+      const proposals = splitUnpunctuated(source, catalogue, aliases);
+      rows.push(...(proposals.length ? proposals : [{ source }]));
+    }
+    if (rows.length >= 30) break;
+  }
+  return rows.length > 30
+    ? [
+        ...rows.slice(0, 29),
+        {
+          source: rows
+            .slice(29)
+            .map((row) => row.source)
+            .join("; "),
+        },
+      ]
+    : rows;
+}
+
+export function validateVoiceAliases(value, catalogue) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const ids = new Set(catalogue.map((item) => item.id));
+  return Object.fromEntries(
+    Object.entries(value)
+      .slice(0, 60)
+      .filter(
+        ([alias, id]) =>
+          alias.length >= 2 &&
+          alias.length <= 40 &&
+          ids.has(id) &&
+          !Object.hasOwn(Object.prototype, alias),
+      )
+      .map(([alias, id]) => [normalize(alias), id])
+      .filter(([alias]) => alias),
+  );
+}

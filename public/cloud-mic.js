@@ -66,23 +66,31 @@ export async function cloudMicrophone(
           body: audio,
           signal: upload.signal,
         });
-        if (!r.ok) throw Error();
+        if (!r.ok) {
+          const fault = await r.json().catch(() => ({}));
+          throw Error(
+            typeof fault.error === "string" ? fault.error : messages[3],
+          );
+        }
         const { text, provider: used } = await r.json();
         if (!cancelled) {
           onText(text);
           onStatus(messages[2] + (used ? " · " + used : ""));
         }
-      } catch {
-        if (!cancelled) onStatus(messages[3]);
+      } catch (error) {
+        if (!cancelled) onStatus(error.message || messages[3]);
       } finally {
         if (!cancelled) onDone();
       }
     };
     recorder.start();
     onStatus(messages[0]);
-    timer = setTimeout(() => {
-      if (recorder.state === "recording") recorder.stop();
-    }, 20000);
+    timer = setTimeout(
+      () => {
+        if (recorder.state === "recording") recorder.stop();
+      },
+      provider === "sarvam" ? 24000 : 20000,
+    );
   } catch (e) {
     release();
     throw e;

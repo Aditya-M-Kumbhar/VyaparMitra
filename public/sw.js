@@ -1,4 +1,4 @@
-const cacheName = "retail-shell-v9";
+const cacheName = "retail-shell-v10";
 self.addEventListener("install", (event) =>
   event.waitUntil(
     (async () => {
@@ -12,6 +12,7 @@ self.addEventListener("install", (event) =>
         "/cloud-mic.js",
         "/pcm-recorder.js",
         "/voice-intent.js",
+        "/readback.js",
         "/market.svg",
         "/icon.svg",
         "/jsqr.js",

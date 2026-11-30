@@ -1,3 +1,4 @@
+import { briefSpeech, startReadback, stopReadback } from "./readback.js";
 import { localize, translate } from "./workspace-language.js";
 let role,
   lang,
@@ -81,11 +82,15 @@ const navs = () =>
       };
 function say(s) {
   lastSpeech = s;
-  if (!window.speechSynthesis) return;
-  const u = new SpeechSynthesisUtterance(translate(s, lang));
-  u.lang = { en: "en-IN", hi: "hi-IN", mr: "mr-IN" }[lang] || "en-IN";
-  speechSynthesis.cancel();
-  speechSynthesis.speak(u);
+  const host = $(".ws .notice")?.parentElement;
+  if (host)
+    startReadback(host, {
+      text: briefSpeech(translate(s, lang)),
+      lang,
+      cloud: configuredSpeech.sarvam,
+      endpoint: "/api/synthesize",
+      token,
+    });
 }
 function note(s) {
   const n = $(".ws .notice");
@@ -155,20 +160,6 @@ export async function openWorkspace(
     if (accountMode) {
       token = null;
       state = await api("state");
-      try {
-        const caps = await api("capabilities");
-        configuredSpeech = {
-          ...caps.speechProviders,
-          languageReview: caps.languageReview,
-        };
-      } catch {
-        configuredSpeech = {};
-      }
-      speechRoute = configuredSpeech.sarvam
-        ? "sarvam"
-        : configuredSpeech.azure
-          ? "azure"
-          : "sarvam";
     } else if (invite) {
       const joined = await api("join", { invite });
       token = joined.token;
@@ -182,6 +173,20 @@ export async function openWorkspace(
       token = d.token;
       state = role === "supplier" ? await api("state") : d.state;
     }
+    try {
+      const caps = await api("capabilities");
+      configuredSpeech = {
+        ...caps.speechProviders,
+        languageReview: caps.languageReview,
+      };
+    } catch {
+      configuredSpeech = {};
+    }
+    speechRoute = configuredSpeech.sarvam
+      ? "sarvam"
+      : configuredSpeech.azure
+        ? "azure"
+        : "sarvam";
     if (!accountMode) localStorage.setItem("vs-workspace", token);
     a.addEventListener(
       "change",
@@ -240,6 +245,7 @@ async function refresh() {
   }
 }
 function draw(message = "") {
+  stopReadback();
   const first = role === "retailer",
     labels = navs();
   $("#app").innerHTML =
@@ -731,6 +737,7 @@ function teach(n, p) {
   );
 }
 function endCloud() {
+  stopReadback();
   cloudGeneration++;
   speechRequest?.abort();
   speechRequest = null;

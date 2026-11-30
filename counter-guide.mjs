@@ -1,17 +1,19 @@
 import { runSpeech } from "./speech.mjs";
 const windows = new Map();
 const hour = 3600000;
-function allowance(client) {
+function allowance(client, group = "default", ceiling = 80, perClient = 8) {
+  const globalKey = "global:" + group;
+  const clientKey = group + ":" + client;
   const now = Date.now();
   for (const [key, value] of windows)
     if (value.until <= now) windows.delete(key);
-  const global = windows.get("global") || { count: 0, until: now + hour };
-  const local = windows.get(client) || { count: 0, until: now + hour };
-  if (global.count >= 80 || local.count >= 8) return false;
+  const global = windows.get(globalKey) || { count: 0, until: now + hour };
+  const local = windows.get(clientKey) || { count: 0, until: now + hour };
+  if (global.count >= ceiling || local.count >= perClient) return false;
   global.count++;
   local.count++;
-  windows.set("global", global);
-  windows.set(client, local);
+  windows.set(globalKey, global);
+  windows.set(clientKey, local);
   return true;
 }
 export async function serveCounterGuide(req, res) {
@@ -86,6 +88,7 @@ export async function serveTranscription(
   req,
   res,
   provider = req.headers["x-speech-provider"] || "groq",
+  shopId,
 ) {
   const send = (status, value) => {
     res.writeHead(status, {
@@ -95,7 +98,11 @@ export async function serveTranscription(
     res.end(JSON.stringify(value));
   };
   if (provider !== "groq") {
-    if (!allowance("speech-" + req.socket.remoteAddress))
+    if (
+      !(shopId
+        ? allowance(shopId, "shop-dictation", 240, 30)
+        : allowance("speech-" + req.socket.remoteAddress))
+    )
       return send(429, { error: "Speech limit reached." });
     try {
       const bytes = await speechBody(req, 800044);
@@ -173,7 +180,7 @@ export async function serveTranscription(
     return send(503, { error: "Cloud dictation is unavailable." });
   }
 }
-export async function serveSynthesis(req, res) {
+export async function serveSynthesis(req, res, suppliedInput, shopId) {
   const sendError = (status, error) => {
     res.writeHead(status, {
       "Content-Type": "application/json",
@@ -181,15 +188,23 @@ export async function serveSynthesis(req, res) {
     });
     res.end(JSON.stringify({ error }));
   };
-  if (!allowance("speech-" + req.socket.remoteAddress))
+  if (
+    !(shopId
+      ? allowance(shopId, "shop-readback", 240, 40)
+      : allowance("speech-" + req.socket.remoteAddress))
+  )
     return sendError(429, "Speech limit reached.");
   try {
-    const body = await speechBody(req, 10000);
-    let input;
-    try {
-      input = JSON.parse(body);
-    } catch {
-      return sendError(400, "Invalid speech request.");
+    let input = suppliedInput;
+    if (!input) {
+      try {
+        input = JSON.parse(await speechBody(req, 10000));
+      } catch (error) {
+        return sendError(
+          error.status || 400,
+          error.status ? error.message : "Invalid speech request.",
+        );
+      }
     }
     const { audio, provider } = await runSpeech("synthesize", {
       provider: input?.provider,

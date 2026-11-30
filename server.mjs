@@ -344,9 +344,15 @@ const server = http.createServer(async (req, res) => {
       return await serveTranscription(req, res);
     }
     if (post && url.pathname === "/api/synthesize") {
+      const bearer =
+        req.headers.authorization?.match(/^Bearer ([\w-]{43})$/)?.[1];
+      const actor = bearer
+        ? await db.one("tokens", { hash: hash(bearer) })
+        : null;
+      const account = await accounts.current(req);
       check(
-        await accounts.current(req),
-        "Sign in before using cloud speech.",
+        account || ["demo", "retailer"].includes(actor?.scope),
+        "Open a workspace before using cloud speech.",
         401,
       );
       const { serveSynthesis } = await import("./counter-guide.mjs");

@@ -28,7 +28,7 @@ const proc = spawn(process.execPath, ["server.mjs"], {
     DATA_DIR: dir,
     MONGODB_URI: mongoUri,
     REQUIRE_MONGODB: mongoUri ? "1" : "0",
-    GROQ_API_KEY: "",
+    GROQ_API_KEY: "browser-test-only",
     AZURE_TRANSLATOR_KEY: "",
     SARVAM_API_KEY: "browser-test-only",
   },
@@ -60,6 +60,29 @@ try {
     permissions: ["clipboard-read", "clipboard-write"],
   });
   const owner = await ownerContext.newPage();
+  const readbacks = [];
+  const audio = Buffer.alloc(44 + 32000 * 3);
+  audio.write("RIFF");
+  audio.writeUInt32LE(audio.length - 8, 4);
+  audio.write("WAVEfmt ", 8);
+  audio.writeUInt32LE(16, 16);
+  audio.writeUInt16LE(1, 20);
+  audio.writeUInt16LE(1, 22);
+  audio.writeUInt32LE(16000, 24);
+  audio.writeUInt32LE(32000, 28);
+  audio.writeUInt16LE(2, 32);
+  audio.writeUInt16LE(16, 34);
+  audio.write("data", 36);
+  audio.writeUInt32LE(audio.length - 44, 40);
+  for (let i = 44; i < audio.length; i += 2)
+    audio.writeInt16LE(Math.round(Math.sin((i - 44) / 20) * 600), i);
+  async function mockAudio(page) {
+    await page.route("**/api/shop/speak", (route) => {
+      readbacks.push(route.request().postDataJSON());
+      return route.fulfill({ contentType: "audio/wav", body: audio });
+    });
+  }
+  await mockAudio(owner);
   const errors = [];
   owner.on("pageerror", (e) => errors.push(e.message));
   await owner.goto(base);
@@ -123,6 +146,45 @@ try {
     };
   });
   const shopper = await shopperContext.newPage();
+  await mockAudio(shopper);
+  const voiceRequests = [];
+  await shopper.route("**/api/shop/voice", async (route) => {
+    const data = route.request().postDataJSON();
+    voiceRequests.push(data);
+    if (!data.text.includes("3 rice") || !data.text.includes("2 Sugar"))
+      return route.fulfill({ json: { lines: [], interpretedBy: "local" } });
+    const list = await route
+      .request()
+      .frame()
+      .page()
+      .request.get(base + "/api/shop/public?shop=" + data.shop)
+      .then((r) => r.json());
+    return route.fulfill({
+      json: {
+        interpretedBy: "ai",
+        lines: [
+          {
+            source: "2 Sugar",
+            itemId: list.items.find((i) => i.name === "Sugar").id,
+            qty: 2,
+            term: "",
+          },
+          {
+            source: "3 rice",
+            itemId: list.items.find((i) => i.name === "Rice").id,
+            qty: 3,
+            term: "",
+          },
+          {
+            source: "1 Tea",
+            itemId: list.items.find((i) => i.name === "Tea").id,
+            qty: 1,
+            term: "",
+          },
+        ],
+      },
+    });
+  });
   shopper.on("pageerror", (e) => errors.push(e.message));
   await shopper.goto(shop);
   await shopper.getByRole("heading", { name: "Retail QA Kirana" }).waitFor();
@@ -171,6 +233,7 @@ try {
       (field) => field.value === "Rice x 2",
     ),
   );
+  await shopper.getByLabel("What did you say?").fill("");
   await shopper.getByRole("button", { name: "Microphone" }).click();
   await shopper.getByRole("button", { name: "Interpret", exact: true }).click();
   assert.equal(await shopper.getByLabel("Number requested").inputValue(), "4");
@@ -184,10 +247,8 @@ try {
     .getByLabel(/What do you call this product/)
     .fill("chai biscuit");
   await shopper.getByRole("button", { name: "Hear the question" }).click();
-  assert.match(
-    await shopper.evaluate(() => window.testSpeech.at(-1)),
-    /kartoon/,
-  );
+  await shopper.locator("dialog audio[controls]").waitFor({ state: "visible" });
+  assert.match(readbacks.at(-1).text, /kartoon/);
   await shopper.getByRole("button", { name: "Add to list" }).click();
   await shopper
     .locator(".basket")
@@ -275,10 +336,10 @@ try {
     /Good Day biscuits \[1 pack\] x 8/,
   );
   await shopper.getByRole("button", { name: "Listen to list" }).click();
-  assert.match(
-    await shopper.evaluate(() => window.testSpeech.at(-1)),
-    /8 Good Day biscuits/,
-  );
+  await shopper
+    .locator(".basket audio[controls]")
+    .waitFor({ state: "visible" });
+  assert.match(readbacks.at(-1).text, /8 Good Day biscuits/);
   await shopper.getByRole("button", { name: "Get test QR" }).click();
   assert.match(
     await shopper.getByAltText("Test checkout QR code").getAttribute("src"),
@@ -357,10 +418,8 @@ try {
     speechSynthesis.speak = (u) => window.testSpeech.push(u.text);
   });
   await owner.getByRole("button", { name: "Listen to report" }).click();
-  assert.match(
-    await owner.evaluate(() => window.testSpeech.at(-1)),
-    /2000-01-01/,
-  );
+  await owner.locator("audio[controls]").waitFor({ state: "visible" });
+  assert.match(readbacks.at(-1).text, /2000-01-01/);
   await owner.getByRole("button", { name: "Market audio" }).click();
   await owner.getByLabel("Language").selectOption("en");
   if (process.env.TEST_LIVE_EXTERNAL !== "1")
@@ -378,7 +437,11 @@ try {
   await owner
     .getByRole("button", { name: "Stop audio" })
     .waitFor({ timeout: 20000 });
-  assert.ok(await owner.evaluate(() => window.testSpeech.at(-1)?.length));
+  await owner.locator(".audio audio[controls]").waitFor({ state: "visible" });
+  await owner.waitForFunction(
+    () => document.querySelector(".audio audio")?.currentTime > 0.05,
+  );
+  assert.ok(readbacks.at(-1).text.length > 20);
   await owner.getByRole("button", { name: "Stop audio" }).click();
   for (const page of [owner, shopper])
     assert.equal(
@@ -408,9 +471,44 @@ try {
   await owner.getByRole("link", { name: "Owner portal" }).click();
   await owner.getByRole("heading", { name: "Sales analysis" }).waitFor();
   assert.match(await owner.locator(".stats").innerText(), /Receipts\s+7/);
+  // Two successive recognition results must reach AI in one request, with the complete list.
+  await shopper.reload();
+  await shopper.evaluate(() => {
+    window.SpeechRecognition = class {
+      start() {
+        this.onstart?.();
+        const first = Object.assign([{ transcript: "2 Sugar" }], {
+          isFinal: true,
+        });
+        const rest = Object.assign([{ transcript: "3 rice and 1 Tea" }], {
+          isFinal: true,
+        });
+        this.onresult?.({ resultIndex: 0, results: [first] });
+        this.onresult?.({ resultIndex: 1, results: [first, rest] });
+        this.onend?.();
+      }
+      abort() {}
+    };
+  });
+  await shopper.getByRole("button", { name: "Speak a shopping list" }).click();
+  await shopper.getByRole("button", { name: "Microphone" }).click();
+  await shopper.getByRole("heading", { name: "Review 3 list items" }).waitFor();
+  assert.equal(voiceRequests.at(-1).text, "2 Sugar\n3 rice and 1 Tea");
+  await shopper.getByRole("button", { name: "Add to list" }).click();
+  const basket = shopper.locator(".basket");
+  assert.match(
+    await basket.innerText(),
+    /2 × Sugar[\s\S]*3 × Rice[\s\S]*1 × Tea/,
+  );
+  await shopper.reload();
+  await basket.getByText(/1 × Tea/).waitFor();
+  assert.match(
+    await basket.innerText(),
+    /2 × Sugar[\s\S]*3 × Rice[\s\S]*1 × Tea/,
+  );
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: onboarding, sample isolation and owner navigation, inventory/settings, shopper help, search/pick, microphone event and vocabulary, QR/import, draft persistence, list and receipt downloads, checkout, stock, date report, market playback controls, supplier bidding and acceptance, remembered product aliases and Sarvam recognition hints.",
+    "PASS: onboarding, sample isolation and owner navigation, inventory/settings, shopper help, search/pick, microphone event and vocabulary, QR/import, draft persistence, list and receipt downloads, checkout, stock, date report, market playback controls, supplier bidding and acceptance, remembered product aliases, Sarvam recognition hints, ordered multi-item capture, and playable audio controls.",
   );
 } finally {
   await browser?.close();
