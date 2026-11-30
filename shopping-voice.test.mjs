@@ -150,3 +150,44 @@ test("AI receives all clauses together and an omitted clause is shown for review
     ],
   );
 });
+
+test("fill missing model quantities only when the spoken words explicitly provide one count", async (t) => {
+  const previous = process.env.GROQ_API_KEY;
+  process.env.GROQ_API_KEY = "mock";
+  t.after(() => {
+    if (previous === undefined) delete process.env.GROQ_API_KEY;
+    else process.env.GROQ_API_KEY = previous;
+  });
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              lines: [
+                {
+                  source: "chai biscuit ke do carton",
+                  itemId: "good",
+                  qty: null,
+                  term: "carton",
+                },
+                { source: "rice ke teen", itemId: "rice", qty: "3" },
+                { source: "two or three तूर डाळ", itemId: "dal", qty: null },
+              ],
+            }),
+          },
+        },
+      ],
+    }),
+  );
+  const result = await interpretShopping(
+    "chai biscuit ke do carton, rice ke teen, two or three तूर डाळ",
+    "hi",
+    catalogue,
+    { "chai biscuit": "good" },
+  );
+  assert.deepEqual(
+    result.lines.map((line) => line.qty),
+    [2, 3, undefined],
+  );
+});

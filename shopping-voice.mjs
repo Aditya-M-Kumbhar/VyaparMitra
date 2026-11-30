@@ -2,6 +2,7 @@ import {
   normalize,
   localShoppingList,
   validateVoiceAliases,
+  spokenQuantity,
 } from "./public/voice-intent.js";
 
 let windowStart = 0,
@@ -9,11 +10,11 @@ let windowStart = 0,
 const fillers =
   /^(?:(?:please|thanks|and|then|also|aur|aani|of|i want|i need|give me|can you add|add|और|आणि|चाहिए|पाहिजे|द्या|मला)\s*)+$/iu;
 
-function orderedRows(text, parsed, items) {
+function orderedRows(text, parsed, items, aliases) {
   if (!Array.isArray(parsed) || !parsed.length || parsed.length > 30)
     return null;
   const utterance = normalize(text);
-  const ids = new Set(items.map((i) => i.id));
+  const indexById = new Map(items.map((i) => [i.id, i]));
   let cursor = 0;
   const result = [];
   function keepGap(end) {
@@ -37,11 +38,19 @@ function orderedRows(text, parsed, items) {
     const validTerm =
       !term ||
       (term.length <= 40 && (" " + source + " ").includes(" " + term + " "));
-    const itemId = ids.has(row.itemId) ? row.itemId : undefined;
+    const item = indexById.get(row.itemId);
+    const itemId = item?.id;
     const qty =
       Number.isInteger(row.qty) && row.qty > 0 && row.qty <= 999
         ? row.qty
-        : undefined;
+        : item
+          ? spokenQuantity(source, [
+              item.name,
+              ...Object.keys(aliases).filter(
+                (alias) => aliases[alias] === item.id,
+              ),
+            ])
+          : undefined;
     result.push({ source, itemId, qty, term: validTerm ? term : "" });
   }
   keepGap(utterance.length);
@@ -101,7 +110,7 @@ export async function interpretShopping(text, lang, items, vocabulary) {
     if (result.ok) {
       const response = await result.json();
       const output = JSON.parse(response.choices?.[0]?.message?.content);
-      const lines = orderedRows(text, output?.lines, items);
+      const lines = orderedRows(text, output?.lines, items, aliases);
       if (
         lines &&
         lines.length >= local().lines.filter((row) => row.itemId).length

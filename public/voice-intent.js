@@ -227,3 +227,30 @@ export function validateVoiceAliases(value, catalogue) {
       .filter(([alias]) => alias),
   );
 }
+
+export function spokenQuantity(source, productNames = []) {
+  let text = " " + normalize(source) + " ";
+  if (
+    /\b(?:no|remove|cancel|without|nahi|nahin|nako|instead|actually|rather)\b|नहीं|नको/.test(
+      text,
+    )
+  )
+    return undefined;
+  for (const name of productNames.map(normalize).filter(Boolean)) {
+    text = text.replace(" " + name + " ", " ");
+  }
+  const values = text
+    .trim()
+    .split(/ +/)
+    .map((word) =>
+      /^\d+$/.test(word)
+        ? Number(word)
+        : Object.hasOwn(numbers, word)
+          ? numbers[word]
+          : undefined,
+    )
+    .filter((value) => value !== undefined);
+  return values.length === 1 && values[0] >= 1 && values[0] <= 999
+    ? values[0]
+    : undefined;
+}
