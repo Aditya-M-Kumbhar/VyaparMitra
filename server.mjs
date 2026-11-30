@@ -25,7 +25,8 @@ const catalog = [
   ["tata-salt", "Tata Salt", "1 kg pouch"],
   ["maggi", "Maggi Masala", "70 g packet"],
   ["aashirvaad", "Aashirvaad Atta", "5 kg bag"],
-].map(([id, name, pack]) => ({ id, name, pack, unit: "carton" }));
+  ["sugar", "Sugar", "1 kg bag", "1 kg"],
+].map(([id, name, pack, unit = "carton"]) => ({ id, name, pack, unit }));
 const persona = "Sahyadri Wholesale";
 const hash = (text) => createHash("sha256").update(text).digest("hex");
 const secret = () => randomBytes(32).toString("base64url");

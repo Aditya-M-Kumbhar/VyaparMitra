@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { interpretLocally, labelFor } from "./public/voice-intent.js";
+import { interpretLocally, labelFor, localShoppingList } from "./public/voice-intent.js";
 import { interpretShopping } from "./shopping-voice.mjs";
 
 const catalogue = [
@@ -91,7 +91,6 @@ test("a confirmed nickname resolves to the chosen product on later lists", () =>
 });
 
 test("local fallback segments an unpunctuated list and retains unclear items", async () => {
-  const { localShoppingList } = await import("./public/voice-intent.js");
   assert.deepEqual(
     localShoppingList("two rice four Good Day biscuits", catalogue).map((r) => [
       r.itemId,
@@ -109,6 +108,53 @@ test("local fallback segments an unpunctuated list and retains unclear items", a
   assert.equal(rows[0].itemId, "rice");
   assert.deepEqual(rows[1], { source: "something unclear" });
   assert.equal(rows[2].itemId, "good");
+});
+
+test("dictated sugar aliases resolve in order and use the listed bag size", () => {
+  const items = [...catalogue, { id: "sugar", name: "Sugar", unit: "1 kg" }];
+  assert.deepEqual(
+    localShoppingList("hamein 2 kilo cheeni chahiye 3 kg chawal chahiye", items)
+      .map(({ itemId, qty, term }) => [itemId, qty, term]),
+    [["sugar", 2, ""], ["rice", 3, ""]],
+  );
+  for (const phrase of ["दो किलो चीनी चाहिए", "मला २ किलो साखर पाहिजे", "2kg chini"]) {
+    assert.deepEqual(interpretLocally(phrase, items), {
+      itemId: "sugar", qty: 2, term: "",
+    });
+  }
+  for (const phrase of ["2 kilos तूर डाळ", "2.5 kilo cheeni"]) {
+    const [line] = localShoppingList(phrase, items);
+    assert.ok(line.itemId);
+    assert.equal(line.qty, undefined);
+    assert.equal(line.unitNeedsReview, true);
+  }
+  assert.deepEqual(localShoppingList("2 kilo cheeni", catalogue), [
+    { source: "2 kilo cheeni" },
+  ]);
+});
+
+test("a Groq response with blank product and quantity keeps the exact catalogue match", async (t) => {
+  const key = process.env.GROQ_API_KEY;
+  process.env.GROQ_API_KEY = "mock";
+  t.after(() => {
+    if (key === undefined) delete process.env.GROQ_API_KEY;
+    else process.env.GROQ_API_KEY = key;
+  });
+  const items = [...catalogue, { id: "sugar", name: "Sugar", unit: "1 kg" }];
+  const text = "hamein 2 kilo cheeni chahiye";
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    const input = JSON.parse(JSON.parse(opts.body).messages[1].content);
+    assert.ok(input.catalogue.at(-1).spokenNames.includes("cheeni"));
+    return Response.json({ choices: [{ message: {
+      content: JSON.stringify({ lines: [{
+        source: text, itemId: null, qty: null, term: "kilo",
+      }] }),
+    } }] });
+  });
+  assert.deepEqual(await interpretShopping(text, "hi", items), {
+    interpretedBy: "ai",
+    lines: [{ source: text, itemId: "sugar", qty: 2, term: "" }],
+  });
 });
 
 test("AI receives all clauses together and an omitted clause is shown for review", async (t) => {

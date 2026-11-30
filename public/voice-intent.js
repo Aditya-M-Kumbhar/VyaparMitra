@@ -70,6 +70,67 @@ const packWords = new Set([
   "कार्टन",
   "कार्टून",
 ]);
+const productWords = {
+  sugar: ["cheeni", "chini", "चीनी", "sakhar", "saakhar", "साखर"],
+  rice: ["chawal", "chaawal", "चावल", "tandul", "तांदूळ"],
+  tea: ["chai", "चाय", "chaha", "चहा"],
+  "tata tea premium": ["tata tea", "chai", "चाय", "chaha", "चहा"],
+  "britannia good day": ["good day", "goodday", "गुड डे", "गुडडे"],
+  "good day biscuits": ["good day", "goodday", "गुड डे", "गुडडे"],
+  "maggi masala": ["maggi", "मैगी", "मॅगी"],
+  "maggi noodles": ["maggi", "मैगी", "मॅगी"],
+  "tata salt": ["salt", "namak", "नमक", "mith", "मीठ"],
+  "iodised salt": ["salt", "namak", "नमक", "mith", "मीठ"],
+  "aashirvaad atta": ["atta", "aata", "आटा", "पीठ"],
+  "wheat flour": ["atta", "aata", "आटा", "पीठ"],
+};
+
+export function catalogueNames(item, aliases = {}) {
+  const name = normalize(item.name);
+  return [
+    name,
+    ...(Object.hasOwn(productWords, name)
+      ? productWords[name].filter((word) => !Object.hasOwn(aliases, word))
+      : []),
+    ...Object.keys(aliases).filter((word) => aliases[word] === item.id),
+  ].filter(Boolean);
+}
+
+const massUnits = {
+  kg: [
+    "kg", "kgs", "kilo", "kilos", "kilogram", "kilograms", "किलो", "किलोग्राम", "केजी",
+  ],
+  g: ["g", "gram", "grams", "gm", "gms", "ग्राम", "ग्रॅम"],
+};
+const separateMassCount = (source) =>
+  normalize(source).replace(
+    /\b(\d+)([\p{L}\p{M}]+)/gu,
+    (token, count, word) =>
+      Object.values(massUnits).some((units) => units.includes(word))
+        ? count + " " + word
+        : token,
+  );
+
+export function spokenMassUnit(source) {
+  const words = separateMassCount(source).split(" ");
+  return Object.keys(massUnits).find((unit) =>
+    words.some(
+      (word, i) =>
+        massUnits[unit].includes(word) &&
+        (word !== "g" || /^\d+$/.test(words[i - 1]) ||
+          Object.hasOwn(numbers, words[i - 1])),
+    ),
+  );
+}
+
+export function reviewMass(source, item, qty, term) {
+  const mass = spokenMassUnit(source);
+  if (!mass) return { qty, term };
+  const listedUnit = normalize(item?.unit).split(" ").slice(0, 2).join(" ");
+  if (listedUnit === "1 " + mass && !/\d[.,]\d/.test(source))
+    return { qty, term: "" };
+  return { term: "", unitNeedsReview: true };
+}
 export function labelFor(term, language) {
   const key = normalize(term);
   if (
@@ -83,7 +144,7 @@ export function labelFor(term, language) {
   return "";
 }
 export function interpretLocally(transcript, catalogue, aliases = {}) {
-  const text = " " + normalize(transcript) + " ";
+  const text = " " + separateMassCount(transcript) + " ";
   if (
     /\b(?:no|remove|cancel|without|nahi|nahin|nako|instead|actually|rather)\b|नहीं|नको/.test(
       text,
@@ -92,20 +153,21 @@ export function interpretLocally(transcript, catalogue, aliases = {}) {
     return null;
   const names = catalogue
     .map((item) => {
-      const vocab = [
-        normalize(item.name),
-        ...Object.entries(aliases)
-          .filter(([, id]) => id === item.id)
-          .map(([name]) => normalize(name)),
-      ];
+      const vocab = catalogueNames(item, aliases);
       const word = vocab
         .filter((name) => name && text.includes(" " + name + " "))
         .sort((a, b) => b.length - a.length)[0];
       return { item, word };
     })
     .filter((x) => x.word);
-  if (names.length !== 1) return null;
+  names.sort((a, b) => b.word.length - a.word.length);
+  if (!names.length) return null;
   const { item, word } = names[0];
+  if (names.slice(1).some((other) =>
+    other.word === word || !(" " + word + " ").includes(" " + other.word + " "),
+  )) return null;
+  if (spokenMassUnit(transcript) && /\d[.,]\d/.test(transcript))
+    return { itemId: item.id, term: "", unitNeedsReview: true };
   const parts = text
     .replace(" " + word + " ", " ")
     .trim()
@@ -136,13 +198,13 @@ export function interpretLocally(transcript, catalogue, aliases = {}) {
   const filler =
     /^(please|thanks|for|of|the|के|चाहिए|पाहिजे|द्या|मला|चाहिये|chahiye|pahije)$/;
   const relevant = term && !filler.test(term) ? term : "";
-  return { itemId: item.id, qty: q.value, term: relevant };
+  return { itemId: item.id, ...reviewMass(transcript, item, q.value, relevant) };
 }
 function splitUnpunctuated(source, catalogue, aliases) {
-  const words = normalize(source).split(/ +/);
+  if (/\d[.,]\d/.test(source)) return [];
+  const words = separateMassCount(source).split(/ +/);
   const names = [
-    ...catalogue.map((item) => normalize(item.name)),
-    ...Object.keys(aliases),
+    ...catalogue.flatMap((item) => catalogueNames(item, aliases)),
   ]
     .filter(Boolean)
     .sort((a, b) => b.length - a.length);
@@ -182,7 +244,7 @@ function splitUnpunctuated(source, catalogue, aliases) {
 
 export function localShoppingList(transcript, catalogue, aliases = {}) {
   const groups = transcript.split(
-    /[,;\n.!?।]+|\b(?:and then|and|also|then|aur|aani)\b|(?:^|\s)(?:और|आणि|अन्)(?=\s|$)/giu,
+    /[;\n!?।]+|(?<!\d)[,.]|[,.](?!\d)|\b(?:and then|and|also|then|aur|aani)\b|(?:^|\s)(?:और|आणि|अन्)(?=\s|$)/giu,
   );
   const rows = [];
   for (const group of groups) {
@@ -229,6 +291,7 @@ export function validateVoiceAliases(value, catalogue) {
 }
 
 export function spokenQuantity(source, productNames = []) {
+  if (/\d[.,]\d/.test(source)) return undefined;
   let text = " " + normalize(source) + " ";
   if (
     /\b(?:no|remove|cancel|without|nahi|nahin|nako|instead|actually|rather)\b|नहीं|नको/.test(

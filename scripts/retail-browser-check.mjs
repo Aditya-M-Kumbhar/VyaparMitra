@@ -76,13 +76,14 @@ try {
   audio.writeUInt32LE(audio.length - 44, 40);
   for (let i = 44; i < audio.length; i += 2)
     audio.writeInt16LE(Math.round(Math.sin((i - 44) / 20) * 600), i);
-  async function mockAudio(page) {
-    await page.route("**/api/shop/speak", (route) => {
+  async function mockAudio(page, endpoint = "/api/shop/speak") {
+    await page.route("**" + endpoint, (route) => {
       readbacks.push(route.request().postDataJSON());
       return route.fulfill({ contentType: "audio/wav", body: audio });
     });
   }
   await mockAudio(owner);
+  await mockAudio(owner, "/api/synthesize");
   const errors = [];
   owner.on("pageerror", (e) => errors.push(e.message));
   await owner.goto(base);
@@ -556,6 +557,30 @@ try {
     /Britannia Good Day[\s\S]*Maggi Masala/,
   );
 
+  await owner.getByRole("button", { name: "Build stock list by voice" }).click();
+  await owner.getByLabel(/May send this transcript/).uncheck();
+  await owner.getByLabel("What did you say?").fill(
+    "hamein 2 kilo cheeni chahiye aur 3 Maggi Masala aur 2 Britannia Good Day aur 1 Tata Salt",
+  );
+  await owner.getByRole("button", { name: "Interpret", exact: true }).click();
+  await owner.getByRole("heading", { name: "Review 4 list items" }).waitFor();
+  const sugarLine = owner.locator(".voice-review fieldset").first();
+  assert.equal(await sugarLine.getByRole("combobox").inputValue(), "sugar");
+  assert.equal(await sugarLine.getByLabel("Number requested").inputValue(), "2");
+  assert.equal(await sugarLine.getByText(/What does this word mean to you/).isVisible(), false);
+  await owner.getByRole("button", { name: "Hear the interpreted list" }).click();
+  await owner.locator("dialog audio[controls]").waitFor({ state: "visible" });
+  assert.match(readbacks.at(-1).text, /2 Sugar.*3 Maggi Masala/);
+  await owner.getByRole("button", { name: "Save stock list" }).click();
+  await owner.getByText(/Voice stock list saved/).waitFor();
+  assert.match(
+    await owner.locator(".ws .sheet").first().innerText(),
+    /Sugar[^\n]*\n\s*2 × 1 kg/,
+  );
+  await owner.getByLabel("Counter assistant").fill("hamein 4 kilo cheeni chahiye");
+  await owner.getByLabel("Counter assistant").press("Enter");
+  await owner.getByText("4 × 1 kg", { exact: true }).waitFor();
+
   // Two successive recognition results must reach AI in one request, with the complete list.
   await shopper.reload();
   await shopper.evaluate(() => {
@@ -591,6 +616,12 @@ try {
     await basket.innerText(),
     /2 × Sugar[\s\S]*3 × Rice[\s\S]*1 × Tea/,
   );
+  await shopper.getByRole("searchbox", { name: "Search products" }).fill("cheeni");
+  await shopper.getByRole("heading", { name: "Sugar", exact: true }).waitFor();
+  await shopper.getByRole("button", { name: "Scan or paste a list" }).click();
+  await shopper.getByLabel("Shopping list", { exact: true }).fill("hamein 4 kilo cheeni chahiye");
+  await shopper.getByRole("button", { name: "Match products" }).click();
+  await basket.getByText(/4 × Sugar/).waitFor();
   assert.deepEqual(errors, []);
   console.log(
     "PASS: onboarding, sample isolation and owner navigation, inventory/settings, shopper help, search/pick, microphone event and vocabulary, QR/import, draft persistence, list and receipt downloads, checkout, stock, date report, market playback controls, supplier bidding and acceptance, remembered product aliases, Sarvam recognition hints, ordered multi-item capture, and playable audio controls.",

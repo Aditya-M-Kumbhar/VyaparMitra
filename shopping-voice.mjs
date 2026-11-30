@@ -3,6 +3,9 @@ import {
   localShoppingList,
   validateVoiceAliases,
   spokenQuantity,
+  catalogueNames,
+  interpretLocally,
+  reviewMass,
 } from "./public/voice-intent.js";
 
 let windowStart = 0,
@@ -38,20 +41,22 @@ function orderedRows(text, parsed, items, aliases) {
     const validTerm =
       !term ||
       (term.length <= 40 && (" " + source + " ").includes(" " + term + " "));
-    const item = indexById.get(row.itemId);
+    const known = interpretLocally(row.source, items, aliases);
+    const item = indexById.get(known?.itemId || row.itemId);
     const itemId = item?.id;
     const qty =
-      Number.isInteger(row.qty) && row.qty > 0 && row.qty <= 999
+      known?.qty ??
+      (Number.isInteger(row.qty) && row.qty > 0 && row.qty <= 999
         ? row.qty
         : item
-          ? spokenQuantity(source, [
-              item.name,
-              ...Object.keys(aliases).filter(
-                (alias) => aliases[alias] === item.id,
-              ),
-            ])
-          : undefined;
-    result.push({ source, itemId, qty, term: validTerm ? term : "" });
+          ? spokenQuantity(row.source, catalogueNames(item, aliases))
+          : undefined);
+    result.push({
+      source,
+      itemId,
+      ...reviewMass(row.source, item, qty,
+        validTerm && term ? term : known?.term || ""),
+    });
   }
   keepGap(utterance.length);
   return result.length <= 30 ? result : null;
@@ -98,7 +103,12 @@ export async function interpretShopping(text, lang, items, vocabulary) {
                 language: lang,
                 catalogue: items
                   .slice(0, 200)
-                  .map(({ id, name, unit }) => ({ id, name, unit })),
+                  .map((item) => ({
+                    id: item.id,
+                    name: item.name,
+                    unit: item.unit,
+                    spokenNames: catalogueNames(item, aliases).slice(1),
+                  })),
                 confirmedNicknames: aliases,
                 utterance: text,
               }),
@@ -111,11 +121,16 @@ export async function interpretShopping(text, lang, items, vocabulary) {
       const response = await result.json();
       const output = JSON.parse(response.choices?.[0]?.message?.content);
       const lines = orderedRows(text, output?.lines, items, aliases);
+      const fallback = local();
       if (
         lines &&
-        lines.length >= local().lines.filter((row) => row.itemId).length
+        lines.filter((row) => row.itemId).length >=
+          fallback.lines.filter((row) => row.itemId).length &&
+        fallback.lines.every((row) => !row.itemId || !row.qty ||
+          lines.some((line) => line.itemId === row.itemId && line.qty !== undefined))
       )
         return { lines, interpretedBy: "ai" };
+      return fallback;
     }
   } catch {}
   return local();

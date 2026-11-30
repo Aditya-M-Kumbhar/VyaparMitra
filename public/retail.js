@@ -1,5 +1,6 @@
 import { briefSpeech, startReadback, stopReadback } from "./readback.js";
 import { shoppingVoice } from "./retail-voice.js";
+import { catalogueNames, interpretLocally, normalize } from "./voice-intent.js";
 import { hasSeenTour, showTour } from "./retail-tour.js";
 const ctx = document.querySelector("#retail");
 const shopId = new URLSearchParams(location.search).get("shop");
@@ -316,11 +317,12 @@ function basketItems() {
     .map((id) => items.get(id));
 }
 function buyer() {
+  const search = normalize(query);
   const products = store.items.filter(
     (x) =>
-      !query ||
-      [x.name, x.category, x.unit].some((v) =>
-        v.toLowerCase().includes(query.toLowerCase()),
+      !search ||
+      [...catalogueNames(x), normalize(x.category), normalize(x.unit)].some((v) =>
+        v.includes(search),
       ),
   );
   const lines = basketItems();
@@ -489,17 +491,20 @@ function parseList(value) {
     const choices = pack
       ? store.items.filter((i) => i.unit.toLowerCase() === pack[2].trim())
       : store.items;
-    const qty = Number(prefix?.[1] || suffix?.[2] || 1);
-    const hits = choices.filter((x) => x.name.toLowerCase() === label);
+    const hits = choices.filter((x) => catalogueNames(x).includes(normalize(label)));
     const candidates = hits.length
       ? hits
       : choices.filter((x) => x.name.toLowerCase().includes(label));
-    if (candidates.length !== 1 || qty < 1) {
+    const spoken = !candidates.length && !pack ? interpretLocally(line, choices) : null;
+    const i = candidates.length === 1
+      ? candidates[0]
+      : choices.find((item) => item.id === spoken?.itemId);
+    const qty = spoken ? spoken.qty : Number(prefix?.[1] || suffix?.[2] || 1);
+    if (!i || spoken?.term || !Number.isInteger(qty) || qty < 1) {
       unknown.push(line);
       continue;
     }
-    const i = candidates[0],
-      next = (matched[i.id] || 0) + qty;
+    const next = (matched[i.id] || 0) + qty;
     if (next > Math.min(i.stock, maxQuantity)) {
       unknown.push(line);
       continue;

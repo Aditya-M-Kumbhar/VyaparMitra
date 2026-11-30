@@ -1,4 +1,9 @@
 import { shoppingVoice } from "./retail-voice.js";
+import {
+  catalogueNames,
+  localShoppingList,
+  spokenMassUnit,
+} from "./voice-intent.js";
 import { briefSpeech, startReadback, stopReadback } from "./readback.js";
 import { localize, translate } from "./workspace-language.js";
 let role,
@@ -41,6 +46,8 @@ const local = (en, hi, mr) => (lang === "hi" ? hi : lang === "mr" ? mr : en);
 const product = (id) =>
   state.catalog.find((p) => p.id === id) || { id, name: id, pack: "" };
 const unit = (id) => product(id).unit || product(id).purchaseUnit || "carton";
+const spokenUnit = (id) =>
+  unit(id) === "carton" ? local("cartons", "कार्टन", "कार्टन") : unit(id);
 const name = (id) => esc(product(id).name) + " · " + esc(product(id).pack);
 const btn = (label, act, value = "", primary = false) =>
   '<button type="button" data-do="' +
@@ -996,7 +1003,7 @@ async function handle(a, v) {
             product(l.productId).name +
             " " +
             l.qty +
-            local(" cartons", " कार्टन", " कार्टन"),
+            " " + spokenUnit(l.productId),
         )
         .join(", ") +
         local(
@@ -1155,11 +1162,13 @@ async function handle(a, v) {
             name(l.productId) +
             " · " +
             l.qty +
+            " × " +
+            esc(unit(l.productId)) +
             ' requested<input data-cover="' +
             esc(l.productId) +
             '" required type="number" min="0" max="' +
             l.qty +
-            '" placeholder="Available cartons"></label>',
+            '" placeholder="Available quantity"></label>',
         )
         .join("") +
         '<label>Basket total including delivery (₹)<input id="total" required type="number" min=".01" step=".01"></label><label>Arrival tomorrow, IST<input id="arrival" required type="time" ></label><label>Valid for (hours)<input id="valid" required type="number" min="1" max="168" value="1"></label>',
@@ -1302,7 +1311,7 @@ async function command(raw) {
               product(l.productId).name +
               " " +
               l.qty +
-              local(" cartons", " कार्टन", " कार्टन"),
+              " " + spokenUnit(l.productId),
           )
           .join(", ") ||
         "Your draft is empty.",
@@ -1364,16 +1373,25 @@ async function command(raw) {
     .replace(prior?.[0] || "\u0000", "")
     .replace(/,?\s*(?:ten|10) rupee pack,?/g, " ")
     .replace(/(good day|maggi),\s*(?=four|three|two|[0-9])/g, "$1 ");
-  for (const part of cleaned
-    .split(/,|\band\b|\baur\b| और | आणि /)
-    .map((s) => s.trim())
-    .filter(Boolean)) {
+  for (const line of localShoppingList(cleaned, state.catalog, state.memory)) {
+    const part = line.source;
     if (/\b(nahi|nahin|nako|skip|exclude|without|no)\b|नहीं|नको/.test(part)) {
       issues.push("Check any existing draft line for " + part);
       continue;
     }
+    if (line.qty && line.itemId) {
+      await setLine(line.itemId, line.qty);
+      continue;
+    }
+    if (spokenMassUnit(part)) {
+      issues.push(part);
+      continue;
+    }
     const keys = [
       ...Object.entries(state.memory),
+      ...state.catalog.flatMap((item) =>
+        catalogueNames(item, state.memory).map((word) => [word, item.id]),
+      ),
       ["good day", "good-day"],
       ["goodday", "good-day"],
       ["गुड डे", "good-day"],

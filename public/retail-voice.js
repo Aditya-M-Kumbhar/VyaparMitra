@@ -7,6 +7,7 @@ const learningCopy = {
     term: "What word did you use for the pack? (optional)",
     prompt: "I’m not sure what you meant. Which product and how many?",
     heard: "Hear the question",
+    heardList: "Hear the interpreted list",
     saved: "Remembered for this product",
     conflict:
       "That nickname already points to another product. Choose a different nickname.",
@@ -18,6 +19,7 @@ const learningCopy = {
     term: "पैक के लिए आपने क्या शब्द कहा? (वैकल्पिक)",
     prompt: "कौन-सा उत्पाद और कितनी मात्रा चाहिए?",
     heard: "सवाल सुनें",
+    heardList: "समझी गई सूची सुनें",
     saved: "इस उत्पाद के लिए याद है",
     conflict: "यह नाम दूसरे उत्पाद के लिए है। कोई और नाम चुनें।",
     hints:
@@ -28,6 +30,7 @@ const learningCopy = {
     term: "पॅकसाठी कोणता शब्द वापरला? (ऐच्छिक)",
     prompt: "कोणती वस्तू आणि किती हवी आहे?",
     heard: "प्रश्न ऐका",
+    heardList: "समजलेली यादी ऐका",
     saved: "या वस्तूसाठी लक्षात आहे",
     conflict: "हे नाव दुसऱ्या वस्तूसाठी वापरले आहे. वेगळे नाव निवडा.",
     hints:
@@ -451,6 +454,13 @@ export function shoppingVoice(dialog, shop, request, onAdd, options = {}) {
         field(row, d[8], product);
         const qty = numberInput(guess?.qty ?? "");
         field(row, d[9], qty);
+        if (guess?.unitNeedsReview) {
+          row.append(node("small", {
+            en: "Enter the number of listed packs for the weight you requested.",
+            hi: "माँगे गए वज़न के लिए सूची वाले पैक की संख्या भरें।",
+            mr: "मागितलेल्या वजनासाठी यादीतील पॅकची संख्या भरा.",
+          }[lang]));
+        }
         const spokenTerm = normalize(guess?.term || "");
         const termInput = node("input");
         termInput.maxLength = 40;
@@ -553,14 +563,20 @@ export function shoppingVoice(dialog, shop, request, onAdd, options = {}) {
           };
         });
       });
-      const hear = button(learning.heard);
+      const needsReview = lines.some((line) => !line.itemId || !line.qty || line.term);
+      const hear = button(needsReview ? learning.heard : learning.heardList);
       hear.onclick = () => {
         const line = lines.find((item) => item.term);
-        const words = line
+        const question = line
           ? d[10] + " " + line.term + ". " + d[11]
           : learning.prompt;
+        const summary = lines.flatMap(({ itemId, qty }) => {
+          const item = shop.items.find((product) => product.id === itemId);
+          return item && qty ? [qty + " " + item.name] : [];
+        });
+        if (needsReview) summary.push(question);
         startReadback(review, {
-          text: words,
+          text: summary.join(". "),
           lang,
           shop: shop.id,
           cloud: shop.sarvamBackup,
