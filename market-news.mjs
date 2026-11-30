@@ -103,44 +103,117 @@ export function marketNews() {
   });
   return inflight;
 }
-export async function translateBriefing(briefing, lang) {
-  const key = process.env.AZURE_TRANSLATOR_KEY;
-  if (!key || !["hi", "mr"].includes(lang) || !briefing.articles.length)
+const translationCache = new Map();
+
+export async function translateBriefing(
+  briefing,
+  lang,
+  { env = process.env, request = fetch } = {},
+) {
+  const azureKey = env.AZURE_TRANSLATOR_KEY?.trim();
+  const sarvamKey = env.SARVAM_API_KEY?.trim();
+  if ((!azureKey && !sarvamKey) || !["hi", "mr"].includes(lang))
     return briefing;
-  const url = new URL(
-    "https://api.cognitive.microsofttranslator.com/translate?api-version=3.0&from=en&to=" +
-      lang,
-  );
-  const headers = {
-    "Content-Type": "application/json",
-    "Ocp-Apim-Subscription-Key": key,
-  };
-  if (process.env.AZURE_TRANSLATOR_REGION)
-    headers["Ocp-Apim-Subscription-Region"] =
-      process.env.AZURE_TRANSLATOR_REGION;
-  try {
-    const response = await fetch(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(briefing.articles.map((x) => ({ Text: x.title }))),
-      signal: AbortSignal.timeout(6500),
-    });
-    if (!response.ok) return briefing;
-    const translations = await response.json();
-    if (
-      translations.length !== briefing.articles.length ||
-      translations.some((x) => !x.translations?.[0]?.text)
-    )
-      return briefing;
-    return {
-      ...briefing,
-      translated: true,
-      articles: briefing.articles.map((item, i) => ({
-        ...item,
-        title: translations[i].translations[0].text,
-      })),
-    };
-  } catch {
-    return briefing;
+  const articles = briefing.articles.slice(0, 7);
+  if (!articles.length) return briefing;
+  const titles = articles.map((article) => article.title);
+  const key = JSON.stringify([
+    lang,
+    Boolean(azureKey),
+    Boolean(sarvamKey),
+    titles,
+  ]);
+  const now = Date.now();
+  for (const [entry, cached] of translationCache) {
+    if (cached.until <= now) translationCache.delete(entry);
   }
+  let cached = translationCache.get(key);
+  if (!cached) {
+    if (translationCache.size >= 32) return briefing;
+    cached = { until: now + 60_000 };
+    cached.pending = (async () => {
+      const translated =
+        (azureKey &&
+          (await azureTitles(titles, lang, azureKey, env, request))) ||
+        (sarvamKey && (await sarvamTitles(titles, lang, sarvamKey, request)));
+      if (translated) cached.until = Date.now() + 30 * 60_000;
+      return translated;
+    })();
+    translationCache.set(key, cached);
+  }
+  const translated = await cached.pending;
+  return translated
+    ? {
+        ...briefing,
+        translated: true,
+        articles: articles.map((article, i) => ({
+          ...article,
+          title: translated[i],
+        })),
+      }
+    : briefing;
+}
+
+async function azureTitles(titles, lang, key, env, request) {
+  try {
+    const headers = {
+      "Content-Type": "application/json",
+      "Ocp-Apim-Subscription-Key": key,
+    };
+    if (env.AZURE_TRANSLATOR_REGION)
+      headers["Ocp-Apim-Subscription-Region"] = env.AZURE_TRANSLATOR_REGION;
+    const response = await request(
+      "https://api.cognitive.microsofttranslator.com/translate?api-version=3.0&from=en&to=" +
+        lang,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify(titles.map((Text) => ({ Text }))),
+        signal: AbortSignal.timeout(6500),
+      },
+    );
+    if (!response.ok) return null;
+    const data = await response.json();
+    if (!Array.isArray(data) || data.length !== titles.length) return null;
+    const translations = data.map((item) => item?.translations?.[0]?.text);
+    return translations.every(validTranslation) ? translations : null;
+  } catch {
+    return null;
+  }
+}
+
+async function sarvamTitles(titles, lang, key, request) {
+  const signal = AbortSignal.timeout(8000);
+  const results = await Promise.all(
+    titles.map(async (input) => {
+      if (typeof input !== "string" || !input.trim() || input.length > 2000)
+        return null;
+      try {
+        const response = await request("https://api.sarvam.ai/translate", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "api-subscription-key": key,
+          },
+          body: JSON.stringify({
+            input,
+            source_language_code: "en-IN",
+            target_language_code: lang + "-IN",
+            model: "sarvam-translate:v1",
+          }),
+          signal,
+        });
+        if (!response.ok) return null;
+        const { translated_text: text } = await response.json();
+        return validTranslation(text) ? text.trim() : null;
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return results.every(validTranslation) ? results : null;
+}
+
+function validTranslation(text) {
+  return typeof text === "string" && Boolean(text.trim());
 }

@@ -16,7 +16,7 @@ Use Node 24. Run npm ci and npm start, then open http://localhost:3000. Local st
 
 ## Market audio
 
-**Market audio** reads recent India-focused headlines about staples, FMCG, retail, trade and inflation. Headlines come from multiple publishers discovered through topical news feeds and retain publisher attribution. The browser voices play English by default. To enable Hindi and Marathi headline translation, configure AZURE_TRANSLATOR_KEY and, for a regional resource, AZURE_TRANSLATOR_REGION. Availability of voices depends on the device. The briefing summarizes the available headlines and does not issue trading or stocking instructions.
+**Market audio** reads recent India-focused headlines about staples, FMCG, retail, trade and inflation. Headlines come from multiple publishers discovered through topical news feeds and retain publisher attribution. The browser voices play English by default. For Hindi and Marathi headline translation, the existing SARVAM_API_KEY is sufficient. Azure Translator is optional. If configured, Azure is tried first, with Sarvam as the fallback. Availability of voices depends on the device. The briefing summarizes the available headlines and does not issue trading or stocking instructions.
 
 ## Deployment
 
@@ -36,9 +36,9 @@ Create the Render Blueprint from the repository. Set MONGODB_URI to the Atlas da
 | Variable | Usage in the retail flow |
 | --- | --- |
 | MONGODB_URI | Required by the Render Blueprint. |
-| SARVAM_API_KEY | Enables the explicit Sarvam backup microphone on the customer storefront. |
+| SARVAM_API_KEY | Enables the Sarvam backup microphone and Hindi and Marathi headline translation. |
 | GROQ_API_KEY | Optional catalogue-aware interpretation of customer transcripts when the customer opts in. Set GROQ_MODEL only to override the built-in model. |
-| AZURE_TRANSLATOR_KEY and AZURE_TRANSLATOR_REGION | Optional translation of news headlines for Hindi and Marathi audio. The region can be empty for a global Translator resource. |
+| AZURE_TRANSLATOR_KEY and AZURE_TRANSLATOR_REGION | Optional alternate provider for Hindi and Marathi headline translation. The region can be empty for a global Translator resource. |
 
 English market RSS uses no key. The primary microphone and read-aloud use browser speech support. When SARVAM_API_KEY is configured, customers can choose Use Sarvam backup and explicitly send a short recording for transcription. Azure Speech, Azure AI Language and Resend belong to integrations retained from the earlier workflow. The current retail storefront can run without those credentials. Test QR requires no UPI gateway key.
 
